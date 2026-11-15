@@ -424,14 +424,10 @@ describe('AJ4: the exported classes and methods', () => {
       );
       expect(isEngineError(error)).toBe(true);
       expect(error).toBeInstanceOf(errors.ValidationError);
-      for (const method of ['assertRecordRoom', 'acceptInput', 'copySourceRules']) {
-        const raw = outcome(() =>
-          (PPEEngine.prototype as unknown as Record<string, (...a: unknown[]) => unknown>)[
-            method
-          ]?.call(self, {}),
-        );
-        expect(isEngineError(raw), method).toBe(true);
-      }
+    }
+    // AL1: the engine's own steps are `#private`, not reachable at run time at all.
+    for (const method of ['assertRecordRoom', 'acceptInput', 'copySourceRules', 'runPipeline']) {
+      expect(method in PPEEngine.prototype, method).toBe(false);
     }
   });
 

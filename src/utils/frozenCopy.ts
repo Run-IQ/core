@@ -1,6 +1,7 @@
 import { types } from 'node:util';
 import { isEngineErrorPrototype } from '../errors/engineError.js';
 import { clipText } from './weight.js';
+import { chainReaches, findOnChain, isProxy, ownData } from './reflect.js';
 
 /** Nodes of one copy; past it the rest is a marker. */
 const MAX_NODES = 1000;
@@ -25,12 +26,9 @@ const INTRINSIC_ERRORS: ReadonlySet<unknown> = new Set([
  * every Node version, but its chain leads to `Error.prototype`).
  */
 function chainHasErrorPrototype(start: unknown): boolean {
-  let holder: unknown = start;
-  for (let depth = 0; depth < 32 && typeof holder === 'object' && holder !== null; depth += 1) {
-    if (holder === Error.prototype) return true;
-    holder = Object.getPrototypeOf(holder);
-  }
-  return false;
+  // The one chain walk (AL3): a Proxy on the chain is no error, decided before any trap can run.
+  if (typeof start !== 'object' || start === null) return false;
+  return start === Error.prototype || chainReaches(start, Error.prototype) === 'yes';
 }
 
 /**
@@ -66,9 +64,11 @@ export function frozenErrorCopy(value: unknown): unknown {
 
 function describe(value: object): string {
   try {
-    const ctor: unknown = (Object.getPrototypeOf(value) as { constructor?: unknown } | null)
-      ?.constructor;
-    const name = typeof ctor === 'function' && ctor.name !== '' ? ctor.name : 'Object';
+    // By descriptors, through the one chain walk: a Proxy on the chain names nothing (AL3).
+    const found = findOnChain(value, 'constructor');
+    const ctor = found.kind === 'data' ? found.value : undefined;
+    const given = typeof ctor === 'function' ? ownData(ctor, 'name') : undefined;
+    const name = typeof given === 'string' && given !== '' ? given : 'Object';
     return clip(`[object ${name}]`);
   } catch {
     return '[unreadable]';
@@ -80,7 +80,7 @@ function copy(value: unknown, depth: number, state: State): unknown {
   if (typeof value === 'function') {
     let name = '';
     try {
-      const given: unknown = value.name;
+      const given: unknown = ownData(value, 'name');
       if (typeof given === 'string') name = given;
     } catch {
       // an unreadable name
@@ -88,6 +88,7 @@ function copy(value: unknown, depth: number, state: State): unknown {
     return clip(`[Function: ${name}]`);
   }
   if (typeof value !== 'object' || value === null) return value;
+  if (isProxy(value)) return '[a Proxy]';
   const known = state.seen.get(value);
   if (known !== undefined) return known;
   state.nodes += 1;
@@ -132,7 +133,15 @@ function copy(value: unknown, depth: number, state: State): unknown {
             const own = Object.getOwnPropertyDescriptor(value, 'stack');
             item = own !== undefined && 'value' in own ? own.value : undefined;
           } else {
-            item = (value as unknown as Record<string, unknown>)[key];
+            // `name` and `message` through the one chain walk first: a Proxy on the chain is never
+            // asked (AL3). Without one, read once (a getter of an engine error's class answers once).
+            const found = findOnChain(value, key);
+            item =
+              found.kind === 'data'
+                ? found.value
+                : found.kind === 'accessor'
+                  ? (value as unknown as Record<string, unknown>)[key]
+                  : undefined;
           }
         } catch {
           item = '[unreadable]';

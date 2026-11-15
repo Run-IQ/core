@@ -1,4 +1,3 @@
-import { types } from 'node:util';
 import { canonicalize } from '@run-iq/spec';
 import type { JsonValue } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
@@ -31,7 +30,8 @@ import { isRaisedLimit, raiseLimit } from '../errors/EngineLimitError.js';
 import { checkDerivedSeed } from '../input/inputSeed.js';
 import type { InputSeedConfig } from '../input/inputSeed.js';
 import { readEngineConfig } from './engineConfig.js';
-import { copyCallerValue } from './callerCopy.js';
+import { copyCallerData, copyCallerValue } from './callerCopy.js';
+import type { Refuse } from './callerCopy.js';
 import { isEngineErrorNamed } from '../errors/engineError.js';
 import { EngineConfigError } from '../errors/EngineConfigError.js';
 import type { EngineLimits, EngineLimitsInput } from '../limits.js';
@@ -132,20 +132,20 @@ function assertEngine(self: unknown, method: string): void {
 }
 
 export class PPEEngine {
-  private readonly modelRegistry: ModelRegistry;
-  private readonly pluginRegistry: PluginRegistry;
-  private readonly dslRegistry: DSLRegistry;
-  private readonly dominanceResolver: DominanceResolver;
-  private readonly sandbox: PluginSandbox;
-  private readonly snapshotManager: SnapshotManager;
-  private readonly plugins: readonly PluginHandle[];
-  private readonly strict: boolean;
-  private readonly conflictMode: 'throw' | 'first';
-  private readonly dryRun: boolean;
-  private readonly pipelineTimeout: number | undefined;
-  private readonly limits: EngineLimits;
-  private readonly inputSeed: InputSeedConfig | undefined;
-  private readonly onChecksumMismatch: 'throw' | 'skip';
+  readonly #modelRegistry: ModelRegistry;
+  readonly #pluginRegistry: PluginRegistry;
+  readonly #dslRegistry: DSLRegistry;
+  readonly #dominanceResolver: DominanceResolver;
+  readonly #sandbox: PluginSandbox;
+  readonly #snapshotManager: SnapshotManager;
+  readonly #plugins: readonly PluginHandle[];
+  readonly #strict: boolean;
+  readonly #conflictMode: 'throw' | 'first';
+  readonly #dryRun: boolean;
+  readonly #pipelineTimeout: number | undefined;
+  readonly #limits: EngineLimits;
+  readonly #inputSeed: InputSeedConfig | undefined;
+  readonly #onChecksumMismatch: 'throw' | 'skip';
 
   constructor(given: PPEEngineConfig) {
     // Whatever goes wrong while building, the caller receives an engine error: one the engine
@@ -154,32 +154,32 @@ export class PPEEngine {
       // The options are read once and checked: an unknown key or a value of the wrong type is an
       // `EngineConfigError` with its path, never coerced (AH6).
       const config = readEngineConfig(given);
-      this.strict = config.strict ?? true;
-      this.conflictMode = config.onConflict ?? (this.strict ? 'throw' : 'first');
-      this.dryRun = config.dryRun ?? false;
-      this.pipelineTimeout = config.timeout.pipeline;
-      this.limits = config.limits;
-      this.inputSeed = config.inputSeed;
+      this.#strict = config.strict ?? true;
+      this.#conflictMode = config.onConflict ?? (this.#strict ? 'throw' : 'first');
+      this.#dryRun = config.dryRun ?? false;
+      this.#pipelineTimeout = config.timeout.pipeline;
+      this.#limits = config.limits;
+      this.#inputSeed = config.inputSeed;
 
-      this.modelRegistry = new ModelRegistry();
-      this.pluginRegistry = new PluginRegistry();
-      this.dslRegistry = new DSLRegistry();
+      this.#modelRegistry = new ModelRegistry();
+      this.#pluginRegistry = new PluginRegistry();
+      this.#dslRegistry = new DSLRegistry();
 
-      this.sandbox = new PluginSandbox(config.timeout.hook ?? 500, config.timeout.dsl ?? 100);
+      this.#sandbox = new PluginSandbox(config.timeout.hook ?? 500, config.timeout.dsl ?? 100);
 
-      this.onChecksumMismatch = config.onChecksumMismatch ?? 'skip';
-      this.dominanceResolver = new DominanceResolver();
+      this.#onChecksumMismatch = config.onChecksumMismatch ?? 'skip';
+      this.#dominanceResolver = new DominanceResolver();
 
-      this.snapshotManager = new SnapshotManager(
-        this.dryRun ? null : (config.snapshot ?? null),
-        this.strict,
+      this.#snapshotManager = new SnapshotManager(
+        this.#dryRun ? null : (config.snapshot ?? null),
+        this.#strict,
         config.onSnapshotError,
       );
 
       // Register DSL evaluators
       config.dsls.forEach((dsl, slot) => {
         try {
-          this.dslRegistry.register(dsl as DSLEvaluator);
+          this.#dslRegistry.register(dsl as DSLEvaluator);
         } catch (error) {
           // A DSL that cannot be registered (a duplicate name, a member that is not a function) is a
           // configuration fault, named by where it stands.
@@ -191,8 +191,8 @@ export class PPEEngine {
       // what it took (a name and a version it checked, the functions) and calls them through the port.
       // What a plugin is handed are two thin views of the registries, closures over the real ones:
       // they register, look up and list, and reach nothing else of the engine.
-      const models = this.modelRegistry;
-      const dsls = this.dslRegistry;
+      const models = this.#modelRegistry;
+      const dsls = this.#dslRegistry;
       const modelApi: ModelRegistryApi = {
         register: (model) => models.register(model),
         get: (name) => models.describe(name),
@@ -221,7 +221,7 @@ export class PPEEngine {
           for (const [slot, plugin] of config.plugins.entries()) {
             let handle: PluginHandle;
             try {
-              handle = this.pluginRegistry.register(plugin as PPEPlugin);
+              handle = this.#pluginRegistry.register(plugin as PPEPlugin);
             } catch (error) {
               throw new EngineConfigError(`/plugins/${slot}`, describeFault(faultOf(error)));
             }
@@ -238,7 +238,7 @@ export class PPEEngine {
           restore();
         }
       }
-      this.plugins = handles;
+      this.#plugins = handles;
       ENGINES.add(this);
     } catch (error) {
       throw UnexpectedEngineError.wrap(error);
@@ -263,8 +263,9 @@ export class PPEEngine {
   ): Promise<UnsealedResult> {
     assertEngine(this, 'PPEEngine.evaluate');
     const abort = new AbortController();
-    const timeoutMs = this.pipelineTimeout;
-    if (timeoutMs === undefined) return this.executeEvaluation(rules, input, options, abort.signal);
+    const timeoutMs = this.#pipelineTimeout;
+    if (timeoutMs === undefined)
+      return this.#executeEvaluation(rules, input, options, abort.signal);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
@@ -276,7 +277,7 @@ export class PPEEngine {
     });
     try {
       return await Promise.race([
-        this.executeEvaluation(rules, input, options, abort.signal),
+        this.#executeEvaluation(rules, input, options, abort.signal),
         timeout,
       ]);
     } finally {
@@ -288,13 +289,12 @@ export class PPEEngine {
    * Runs the pipeline; an error it throws goes to every plugin's `onError`, then to the caller,
    * unless the evaluation was aborted (its caller already has a `PipelineTimeoutError`).
    */
-  private async executeEvaluation(
+  async #executeEvaluation(
     rules: ReadonlyArray<Rule>,
     input: EvaluationInput,
     options: EvaluateOptions | undefined,
     signal: AbortSignal,
   ): Promise<UnsealedResult> {
-    assertEngine(this, 'PPEEngine.executeEvaluation');
     const seen: { input?: EvaluationInput } = {};
     try {
       // An evaluation started from inside a plugin's callback (a nested engine) raises its errors
@@ -302,7 +302,7 @@ export class PPEEngine {
       const restore = isolate();
       let running: Promise<UnsealedResult>;
       try {
-        running = this.runPipeline(rules, input, options, signal, seen);
+        running = this.#runPipeline(rules, input, options, signal, seen);
       } finally {
         restore();
       }
@@ -318,7 +318,7 @@ export class PPEEngine {
       const received = UnexpectedEngineError.wrap(error);
       const told = frozenErrorCopy(received) as PPEError;
       const shown = seen.input === undefined ? ABSENT_INPUT : hookView(seen.input);
-      for (const plugin of this.plugins) {
+      for (const plugin of this.#plugins) {
         if (!plugin.onError) continue;
         try {
           // `onError` is synchronous: a promise it returns is a fault, and its rejection handled.
@@ -341,17 +341,18 @@ export class PPEEngine {
    * `Date`s. A rule that cannot be read is a `ValidationError`; the caller's objects are never
    * frozen, read again, or handed to a plugin.
    */
-  private copySourceRules(rules: ReadonlyArray<Rule>, owned: WeakSet<object>): Rule[] {
-    assertEngine(this, 'PPEEngine.copySourceRules');
+  #copySourceRules(items: readonly unknown[], owned: WeakSet<object>): Rule[] {
     try {
+      // Each rule crosses the one inbound copier (AL8), held to its bounds: the reader below only
+      // ever sees the engine's own copies, never the caller's objects.
+      const given = copyCallerRuleItems(items, this.#limits);
       // justification: each item is a copy of a rule; the validator checks it as one.
       const copies = readItems(
-        rules,
-        this.limits,
+        given,
+        this.#limits,
         'rules',
-        new Budget('maxRuleSetNodes', this.limits.maxRuleSetNodes),
+        new Budget('maxRuleSetNodes', this.#limits.maxRuleSetNodes),
         owned,
-        true,
       ) as Rule[];
       // Two given rules with one `id@version` are refused, identical copies included: the engine
       // never guesses which of them is meant (B24).
@@ -381,17 +382,16 @@ export class PPEEngine {
    * input (once, and again in each step of the trace) is a lower bound of the record, known before
    * anything is cloned or serialized.
    */
-  private assertRecordRoom(
+  #assertRecordRoom(
     rules: ReadonlyArray<Rule>,
     inputChars: number,
     steps: number,
     pluginChars: number,
   ): void {
-    assertEngine(this, 'PPEEngine.assertRecordRoom');
     let chars = inputChars * (1 + steps) + pluginChars;
     for (const rule of rules) chars += charsOfRule(rule);
-    if (chars > this.limits.maxRecordLength) {
-      throw raiseLimit('maxRecordLength', this.limits.maxRecordLength, chars);
+    if (chars > this.#limits.maxRecordLength) {
+      throw raiseLimit('maxRecordLength', this.#limits.maxRecordLength, chars);
     }
   }
 
@@ -400,10 +400,9 @@ export class PPEEngine {
    * mode: the evaluation date, as `meta.effectiveDate` or `meta.dates.effective`, must be given.
    * The caller's input and each input a `beforeEvaluate` hook returns go through here.
    */
-  private acceptInput(input: unknown, callerSide = false): PreparedInput {
-    assertEngine(this, 'PPEEngine.acceptInput');
-    const prepared = InputSanitizer.prepare(input, this.limits, callerSide);
-    if (this.strict && prepared.evaluationDate === undefined) {
+  #acceptInput(input: unknown): PreparedInput {
+    const prepared = InputSanitizer.prepare(input, this.#limits);
+    if (this.#strict && prepared.evaluationDate === undefined) {
       throw new ValidationError('effectiveDate is required in strict mode', [
         'meta.effectiveDate or meta.dates.effective must be provided when strict mode is enabled',
       ]);
@@ -411,52 +410,66 @@ export class PPEEngine {
     return prepared;
   }
 
-  private async runPipeline(
+  async #runPipeline(
     rules: ReadonlyArray<Rule>,
     input: EvaluationInput,
     options: EvaluateOptions | undefined,
     signal: AbortSignal,
     seen: { input?: EvaluationInput },
   ): Promise<UnsealedResult> {
-    assertEngine(this, 'PPEEngine.runPipeline');
     // The options and the number of rules come first: no hook runs, nothing is read, for a call
     // that is refused whatever the input.
     checkEvaluateOptions(options);
-    const ruleCount = countRules(rules);
-    if (ruleCount > this.limits.maxRules) {
-      throw raiseLimit('maxRules', this.limits.maxRules, ruleCount);
-    }
+    // The rules and the input cross the one inbound copier (AL8) before anything reads them: the
+    // list of rules first (its length against `maxRules`, nothing of a rule read), then the input,
+    // then each rule, below. What the engine works on from here is its own copy.
+    const givenRules = copyCallerValue(
+      rules,
+      'rules',
+      {
+        kind: 'list',
+        max: this.#limits.maxRules,
+        tooMany: (length) => raiseLimit('maxRules', this.#limits.maxRules, length),
+      },
+      refuseRules,
+    );
+    const givenInput = copyCallerInput(input, this.#limits);
 
     const traceBuilder = new TraceBuilder();
     const allSkipped: SkippedRule[] = [];
 
     // Step 1: Input validation. One plain copy of the input is made and checked; the hooks, the
     // rules and the models all work on it, never on the caller's object (D-5).
-    const prepared = this.acceptInput(input, true);
+    const prepared = this.#acceptInput(givenInput);
     // The request id read once, by `prepare`: the seed, the duplicate check, the result and the
     // record all use this one, never the caller's object again.
     seen.input = prepared.input;
     const requestId = prepared.input.requestId;
     const tenantId = prepared.input.meta.tenantId;
-    checkDerivedSeed(this.inputSeed, requestId);
+    checkDerivedSeed(this.#inputSeed, requestId);
 
     // Step 2: Idempotence check
-    const alreadyExists = await this.snapshotManager.exists(requestId);
+    const alreadyExists = await this.#snapshotManager.exists(requestId);
     if (alreadyExists) throw new DuplicateRequestError(requestId);
 
     // The registries are fixed for this evaluation: a model or a DSL registered or replaced while
     // it runs is not seen, so that what the rules are validated against is what runs.
-    const models = snapshotModels(this.modelRegistry);
-    const dsls = snapshotDsls(this.dslRegistry);
+    const models = snapshotModels(this.#modelRegistry);
+    const dsls = snapshotDsls(this.#dslRegistry);
     // Everything plugin code hands the engine in this evaluation (what the hooks return, what the
     // models and the DSLs answer, the text of their errors) is read through the one reader and
     // counted against this one budget: three hooks cannot read three times as much.
-    const budget = new Budget('maxHookLeaves', this.limits.maxHookLeaves);
-    const crossing: Crossing = { limits: this.limits, budget };
-    const ruleValidator = new RuleValidator(models, this.onChecksumMismatch, crossing);
-    const ruleFilter = new RuleFilter(dsls, this.sandbox, crossing);
+    const budget = new Budget('maxHookLeaves', this.#limits.maxHookLeaves);
+    const crossing: Crossing = { limits: this.#limits, budget };
+    const ruleValidator = new RuleValidator(models, this.#onChecksumMismatch, crossing);
+    const ruleFilter = new RuleFilter(dsls, this.#sandbox, crossing);
     const exceptionProcessor = new ExceptionProcessor(models, crossing);
-    const executionPipeline = new ExecutionPipeline(models, this.conflictMode, this.limits, budget);
+    const executionPipeline = new ExecutionPipeline(
+      models,
+      this.#conflictMode,
+      this.#limits,
+      budget,
+    );
 
     // Step 3: Rule validation (checksum of the source rules). The engine works on its own frozen
     // copies of the rules: the caller's objects are never handed to a hook, so a hook cannot
@@ -464,10 +477,10 @@ export class PPEEngine {
     // The rules this evaluation owns: a set per evaluation, never shared with another evaluation
     // or another engine (an object from elsewhere is untrusted data, copied and counted).
     const owned: WeakSet<object> = new WeakSet();
-    const sourceCopies = this.copySourceRules(rules, owned);
+    const sourceCopies = this.#copySourceRules(givenRules, owned);
     // The text of the rules alone may already be more than the record can hold: refused before any
     // checksum is computed.
-    this.assertRecordRoom(sourceCopies, prepared.chars, 0, 0);
+    this.#assertRecordRoom(sourceCopies, prepared.chars, 0, 0);
     const initialValidation = ruleValidator.validate(sourceCopies);
     allSkipped.push(...initialValidation.invalid);
 
@@ -484,7 +497,7 @@ export class PPEEngine {
     let currentInputChars = prepared.chars;
     let currentMeta = prepared.meta;
     let currentDate = prepared.evaluationDate;
-    for (const plugin of this.plugins) {
+    for (const plugin of this.#plugins) {
       const hook = plugin.beforeEvaluate;
       if (!hook) continue;
       signal.throwIfAborted();
@@ -496,18 +509,18 @@ export class PPEEngine {
         // of the plugin, held as text. What it returned is read once and checked as a whole:
         // nothing is committed unless every check passes.
         const returned = (
-          await this.sandbox.runHook(
+          await this.#sandbox.runHook(
             () => callAsync(hook, plugin.source, [hookView(currentInput), ledger.view()]),
             plugin.name,
             'beforeEvaluate',
             signal,
           )
         ).value as BeforeEvaluateResult;
-        read = readBeforeEvaluate(plugin.name, returned, this.limits, budget, owned);
+        read = readBeforeEvaluate(plugin.name, returned, this.#limits, budget, owned);
         // The input a hook returns is checked as the caller's was (bounds, spec, strict mode),
         // and it is the same request: the idempotence check and the record rest on these two.
         const handed = read.input;
-        accepted = reading(() => this.acceptInput(handed));
+        accepted = reading(() => this.#acceptInput(handed));
         budget.add(accepted.leaves);
         if (accepted.input.requestId !== requestId) {
           throw new Error(
@@ -565,13 +578,13 @@ export class PPEEngine {
 
     // Step 6: Native exceptions. The short-circuited values feed the output combination; the
     // exception records are for the proof (Task 10).
-    const exceptionResult = exceptionProcessor.apply(filterResult.passed, this.conflictMode);
+    const exceptionResult = exceptionProcessor.apply(filterResult.passed, this.#conflictMode);
     allSkipped.push(...exceptionResult.skipped);
 
     // Step 7: Dominance resolution
-    const { kept: resolvedRules, skipped: dominanceSkipped } = this.dominanceResolver.resolve(
+    const { kept: resolvedRules, skipped: dominanceSkipped } = this.#dominanceResolver.resolve(
       exceptionResult.rules,
-      this.conflictMode,
+      this.#conflictMode,
     );
     allSkipped.push(...dominanceSkipped);
 
@@ -593,7 +606,7 @@ export class PPEEngine {
 
     // Build plugin/dsl versions
     const pluginVersions: Record<string, string> = {};
-    for (const plugin of this.plugins) {
+    for (const plugin of this.#plugins) {
       pluginVersions[plugin.name] = plugin.version;
     }
 
@@ -619,7 +632,7 @@ export class PPEEngine {
 
     // Step 9: Plugin afterEvaluate hooks. Each one gets a copy, so that nothing it writes reaches
     // the engine's records; acceptAfterEvaluate says what the engine keeps of what it returns.
-    for (const plugin of this.plugins) {
+    for (const plugin of this.#plugins) {
       const hook = plugin.afterEvaluate;
       if (!hook) continue;
       signal.throwIfAborted();
@@ -629,7 +642,7 @@ export class PPEEngine {
         // field the hook returns unchanged is the very object of the view.
         const handed = new ViewScope().trapped(before);
         const returned = (
-          await this.sandbox.runHook(
+          await this.#sandbox.runHook(
             () => callAsync(hook, plugin.source, [hookView(currentInput), handed]),
             plugin.name,
             'afterEvaluate',
@@ -640,14 +653,14 @@ export class PPEEngine {
         // It returns annotations, not a result: they are read through the one budget of the
         // evaluation, like every other thing plugin code hands the engine, and merged under its
         // name. The result is not copied.
-        result = acceptAfterEvaluate(plugin.name, before, returned, this.limits, budget).result;
+        result = acceptAfterEvaluate(plugin.name, before, returned, this.#limits, budget).result;
       } catch (error) {
         signal.throwIfAborted();
         throw new PluginHookError(plugin.name, 'afterEvaluate', error);
       }
     }
 
-    this.assertRecordRoom(currentRules, currentInputChars, trace.steps.length, budget.recordChars);
+    this.#assertRecordRoom(currentRules, currentInputChars, trace.steps.length, budget.recordChars);
 
     // Step 10: Snapshot — use the rules that actually executed (post-plugin)
     const snapshot = SnapshotSerializer.serialize(
@@ -658,11 +671,11 @@ export class PPEEngine {
       ENGINE_VERSION,
       pluginVersions,
       dslVersions,
-      this.limits.maxRecordLength,
+      this.#limits.maxRecordLength,
     );
 
     signal.throwIfAborted();
-    await this.snapshotManager.save(snapshot);
+    await this.#snapshotManager.save(snapshot);
 
     // Step 11: Return the result; spec dropped `snapshotId`, the proof replaces it
     return result;
@@ -687,26 +700,57 @@ function hookView(input: EvaluationInput): EvaluationInput {
   return input;
 }
 
+/** A refusal of the copier for the rules of `evaluate`: `Invalid rules`, with the path. */
+const refuseRules: Refuse = (path, reason) =>
+  new ValidationError('Invalid rules', [`${path} ${reason}`]);
+
+/** A refusal of the copier for the input of `evaluate`: `Invalid evaluation input`, with the path. */
+const refuseInput: Refuse = (path, reason) =>
+  new ValidationError('Invalid evaluation input', [`${path === '' ? 'input' : path} ${reason}`]);
+
 /**
- * The number of rules given, read once by descriptor; an unreadable list, a Proxy or an Array
- * subclass is a `ValidationError`. A value that is not a list at all is told by `readItems`.
+ * The caller's input, through the one inbound copier: plain data only, read by descriptor. Its own
+ * bounds sit just past those `InputSanitizer` holds the copy to, so that what passes here is
+ * measured exactly there: a copy count is never above the count of leaves (a non-empty object
+ * counts by its keys there), and a `meta` member is one level below its root. Past them, the same
+ * named limit, with the first value past it.
  */
-function countRules(rules: unknown): number {
-  try {
-    if (!Array.isArray(rules)) return 0;
-    if (types.isProxy(rules)) {
-      throw new ValidationError('Invalid rules', ['rules must not be a Proxy']);
+function copyCallerInput(input: unknown, limits: EngineLimits): unknown {
+  return copyCallerData(input, '', refuseInput, {
+    maxDepth: limits.maxInputDepth + 2,
+    maxNodes: limits.maxInputLeaves + 3,
+    tooDeep: () => raiseLimit('maxInputDepth', limits.maxInputDepth, limits.maxInputDepth + 1),
+    tooLarge: () => raiseLimit('maxInputLeaves', limits.maxInputLeaves, limits.maxInputLeaves + 1),
+    notPlain: 'mark',
+    refuseRoot: true,
+    refuseDates: true,
+  });
+}
+
+/**
+ * Each rule given to `evaluate`, through the one inbound copier, in rule mode (B12): a member that
+ * is not plain data becomes the engine's marker, which excludes that rule with its pointer; a read
+ * that cannot be trusted refuses the call. Bounded per rule by `maxRuleLeaves` and over the list by
+ * `maxRuleSetNodes` (the copy counts are never above the counts of the rule reader).
+ */
+function copyCallerRuleItems(items: readonly unknown[], limits: EngineLimits): unknown[] {
+  let total = 0;
+  return items.map((item, index) => {
+    const nodes = { count: 0 };
+    const copy = copyCallerData(item, `rules/${index}`, refuseRules, {
+      maxDepth: limits.maxInputDepth,
+      maxNodes: limits.maxRuleLeaves,
+      tooDeep: () => raiseLimit('maxInputDepth', limits.maxInputDepth, limits.maxInputDepth + 1),
+      tooLarge: () => raiseLimit('maxRuleLeaves', limits.maxRuleLeaves, limits.maxRuleLeaves + 1),
+      notPlain: 'mark',
+      nodes,
+    });
+    total += nodes.count;
+    if (total > limits.maxRuleSetNodes) {
+      throw raiseLimit('maxRuleSetNodes', limits.maxRuleSetNodes, total);
     }
-    const descriptor = Object.getOwnPropertyDescriptor(rules, 'length');
-    const length: unknown =
-      descriptor !== undefined && 'value' in descriptor ? descriptor.value : undefined;
-    return typeof length === 'number' && Number.isSafeInteger(length) && length >= 0 ? length : 0;
-  } catch (error) {
-    if (isEngineErrorNamed(error, 'ValidationError')) throw error;
-    throw new ValidationError('Invalid rules', [
-      `rules could not be read: ${describeThrown(error)}`,
-    ]);
-  }
+    return copy;
+  });
 }
 
 /** True when two canonical metas have the same canonical form (a value without one differs). */

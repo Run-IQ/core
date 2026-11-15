@@ -4,7 +4,7 @@ import { oneOf } from './args.js';
 import { markEngineError, sealEngineError } from './engineError.js';
 
 export class SnapshotFailureError extends PPEError {
-  constructor(original: unknown, operation: 'save' | 'exists' = 'save') {
+  constructor(original: unknown, operation: 'save' | 'exists') {
     operation = oneOf('SnapshotFailureError', 1, operation, ['save', 'exists'] as const);
     super(
       operation === 'save' ? 'Snapshot save failed in strict mode' : 'Snapshot exists check failed',

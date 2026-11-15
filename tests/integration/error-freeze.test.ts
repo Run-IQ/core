@@ -16,7 +16,7 @@ const SAMPLES: Record<string, () => errors.PPEError> = {
   RuleConflictError: () => new errors.RuleConflictError(['a', 'b'], 1),
   ModelNotFoundError: () => new errors.ModelNotFoundError('m'),
   DSLNotFoundError: () => new errors.DSLNotFoundError('d'),
-  SnapshotFailureError: () => new errors.SnapshotFailureError(new Error('store down')),
+  SnapshotFailureError: () => new errors.SnapshotFailureError(new Error('store down'), 'save'),
   DSLTimeoutError: () => new errors.DSLTimeoutError('d', 5),
   DSLEvaluationError: () => new errors.DSLEvaluationError('d', new Error('x')),
   PipelineTimeoutError: () => new errors.PipelineTimeoutError(5),
@@ -69,7 +69,7 @@ describe('AG1: every error class exported is frozen at creation', () => {
 
   it('SnapshotFailureError keeps the adapter error as bounded text only', () => {
     const original = new Error('x'.repeat(5000));
-    const e = new errors.SnapshotFailureError(original);
+    const e = new errors.SnapshotFailureError(original, 'save');
     expect(e.cause).not.toBe(original);
     expect(typeof (e.cause as { message: unknown }).message).toBe('string');
     expect((e.cause as { message: string }).message.length).toBeLessThanOrEqual(1100);

@@ -1,7 +1,7 @@
 import { types } from 'node:util';
 import { ValidationError } from '../errors/ValidationError.js';
 import { CallbackError } from '../errors/CallbackError.js';
-import { callCaller } from '../engine/pluginPort.js';
+import { callCaller } from '../engine/callerCopy.js';
 
 /**
  * Where the salt of the input digest comes from (Task 10 uses it): a `secret` of at least 32

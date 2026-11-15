@@ -60,17 +60,17 @@ describe('AL4: a patched Symbol.prototype.toString never runs', () => {
     expect(symbolText(Symbol())).toBe('Symbol()');
   });
 
-  it('copyInput: a symbol key in a list (caller mode), in an object, at the root of the input and of meta', async () => {
+  it('the inbound copier: a symbol key in a list, in an object, at the root of the input and of meta', async () => {
     const engine = new PPEEngine({ plugins: [host], dsls: [], strict: false });
     const list = Object.assign([1], { [Symbol('k')]: 1 });
     const cases: Array<[string, unknown, RegExp]> = [
-      ['list', makeInput({ data: { xs: list } }), /extra key: Symbol\(k\)/],
-      ['object', makeInput({ data: { [Symbol('k')]: 1 } as never }), /symbol key: Symbol\(k\)/],
-      ['input', { ...makeInput(), [Symbol('k')]: 1 }, /symbol key: Symbol\(k\)/],
+      ['list', makeInput({ data: { xs: list } }), /xs\/Symbol\(k\) is an extra key/],
+      ['object', makeInput({ data: { [Symbol('k')]: 1 } as never }), /symbol key \(Symbol\(k\)\)/],
+      ['input', { ...makeInput(), [Symbol('k')]: 1 }, /symbol key \(Symbol\(k\)\)/],
       [
         'meta',
         makeInput({ meta: { tenantId: 't', [Symbol('k')]: 1 } as never }),
-        /symbol key: Symbol\(k\)/,
+        /symbol key \(Symbol\(k\)\)/,
       ],
     ];
     patch();

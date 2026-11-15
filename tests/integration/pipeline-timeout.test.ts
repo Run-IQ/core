@@ -83,7 +83,9 @@ describe('Pipeline timeout timer', () => {
   }
 
   it('leaves no timer pending after a successful evaluation', async () => {
-    vi.useFakeTimers();
+    // Timers only: a faked `Date` is not the engine's `Date` (the inbound copier takes a `Date`
+    // of the captured `Date.prototype` only), and the rule's dates are real ones.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     const result = await engine().evaluate([makeRule({ id: 'r1', model: 'm' })], makeInput());
     expect(result.value).toBe(100);
     expect(vi.getTimerCount()).toBe(0);

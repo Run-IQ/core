@@ -17,7 +17,12 @@ import {
 import { readsOf as readsOfImpl } from './context/reads.js';
 import { buildContext as buildContextImpl } from './context/buildContext.js';
 import { formatPointer as formatPointerImpl, parsePointer as parsePointerImpl } from '@run-iq/spec';
-import { guard, guardMethods } from './errors/guard.js';
+import { asExportError, guard } from './errors/guard.js';
+import { ValidationError } from './errors/ValidationError.js';
+import type { CalculationModel } from './types/model.js';
+import type { OutputValue } from './types/output.js';
+import type { DSLEvaluator } from './types/dsl.js';
+import type { DslDescriptor, ModelDescriptor } from './types/plugin.js';
 
 /**
  * The functions and classes the package exports, as callers use them. Each throws engine errors
@@ -39,35 +44,125 @@ export const buildContext = guard('buildContext', buildContextImpl, true);
 export const formatPointer = guard('formatPointer', formatPointerImpl, true);
 export const parsePointer = guard('parsePointer', parsePointerImpl, true);
 
-// The registries the package exports: subclasses whose methods are guarded, with their public names.
-const MODEL_REGISTRIES = new WeakSet<object>();
-const DSL_REGISTRIES = new WeakSet<object>();
-class ModelRegistry extends InternalModelRegistry {
-  constructor() {
-    super();
-    MODEL_REGISTRIES.add(this);
+// The registries the package exports. They do not extend the engine's own classes: each holds an
+// engine registry in a WeakMap, out of reach, so that no unguarded method or constructor is on their
+// prototype chain. A method called on anything else, a Proxy included (a WeakMap lookup runs no
+// trap), is a `ValidationError` naming it; a name that is not a string is refused, named.
+const MODEL_REGISTRIES = new WeakMap<object, InternalModelRegistry>();
+const DSL_REGISTRIES = new WeakMap<object, InternalDSLRegistry>();
+
+function inner<R>(registries: WeakMap<object, R>, self: unknown, cls: string, method: string): R {
+  const found = typeof self === 'object' && self !== null ? registries.get(self) : undefined;
+  if (found === undefined) {
+    throw new ValidationError(`${cls}.${method} called on something that is not a ${cls}`, [
+      `${cls}.${method} must be called on a ${cls}`,
+    ]);
+  }
+  return found;
+}
+
+function named(cls: string, method: string, value: unknown): string {
+  if (typeof value !== 'string') {
+    throw new ValidationError(`${cls}.${method}: argument 0 must be a string`, [
+      `/${cls}.${method}/0 must be a string`,
+    ]);
+  }
+  return value;
+}
+
+/** Runs a registry method: whatever it throws reaches the caller as an engine error naming it. */
+function run<T>(cls: string, method: string, body: () => T): T {
+  try {
+    return body();
+  } catch (error) {
+    throw asExportError(`${cls}.${method}`, error);
   }
 }
-class DSLRegistry extends InternalDSLRegistry {
+
+class ModelRegistry {
   constructor() {
-    super();
-    DSL_REGISTRIES.add(this);
+    MODEL_REGISTRIES.set(this, new InternalModelRegistry());
+  }
+  register(model: CalculationModel<OutputValue>): void {
+    run('ModelRegistry', 'register', () =>
+      inner(MODEL_REGISTRIES, this, 'ModelRegistry', 'register').register(model),
+    );
+  }
+  describe(name: string): ModelDescriptor {
+    return run('ModelRegistry', 'describe', () =>
+      inner(MODEL_REGISTRIES, this, 'ModelRegistry', 'describe').describe(
+        named('ModelRegistry', 'describe', name),
+      ),
+    );
+  }
+  describeAll(): ReadonlyArray<ModelDescriptor> {
+    return run('ModelRegistry', 'describeAll', () =>
+      inner(MODEL_REGISTRIES, this, 'ModelRegistry', 'describeAll').describeAll(),
+    );
+  }
+  get(name: string): CalculationModel<OutputValue> {
+    return run('ModelRegistry', 'get', () =>
+      inner(MODEL_REGISTRIES, this, 'ModelRegistry', 'get').get(
+        named('ModelRegistry', 'get', name),
+      ),
+    );
+  }
+  has(name: string): boolean {
+    return run('ModelRegistry', 'has', () =>
+      inner(MODEL_REGISTRIES, this, 'ModelRegistry', 'has').has(
+        named('ModelRegistry', 'has', name),
+      ),
+    );
+  }
+  getAll(): ReadonlyMap<string, CalculationModel<OutputValue>> {
+    return run('ModelRegistry', 'getAll', () =>
+      inner(MODEL_REGISTRIES, this, 'ModelRegistry', 'getAll').getAll(),
+    );
   }
 }
-guardMethods(
-  ModelRegistry,
-  ['register', 'describe', 'describeAll', 'get', 'has', 'getAll'],
-  'ModelRegistry',
-  MODEL_REGISTRIES,
-  ['describe', 'get', 'has'],
-);
-guardMethods(
-  DSLRegistry,
-  ['register', 'describe', 'describeAll', 'get', 'has', 'getAll', 'versions'],
-  'DSLRegistry',
-  DSL_REGISTRIES,
-  ['describe', 'get', 'has'],
-);
+
+class DSLRegistry {
+  constructor() {
+    DSL_REGISTRIES.set(this, new InternalDSLRegistry());
+  }
+  register(evaluator: DSLEvaluator): void {
+    run('DSLRegistry', 'register', () =>
+      inner(DSL_REGISTRIES, this, 'DSLRegistry', 'register').register(evaluator),
+    );
+  }
+  describe(dsl: string): DslDescriptor | undefined {
+    return run('DSLRegistry', 'describe', () =>
+      inner(DSL_REGISTRIES, this, 'DSLRegistry', 'describe').describe(
+        named('DSLRegistry', 'describe', dsl),
+      ),
+    );
+  }
+  describeAll(): ReadonlyArray<DslDescriptor> {
+    return run('DSLRegistry', 'describeAll', () =>
+      inner(DSL_REGISTRIES, this, 'DSLRegistry', 'describeAll').describeAll(),
+    );
+  }
+  get(dsl: string): DSLEvaluator | undefined {
+    return run('DSLRegistry', 'get', () =>
+      inner(DSL_REGISTRIES, this, 'DSLRegistry', 'get').get(named('DSLRegistry', 'get', dsl)),
+    );
+  }
+  has(dsl: string): boolean {
+    return run('DSLRegistry', 'has', () =>
+      inner(DSL_REGISTRIES, this, 'DSLRegistry', 'has').has(named('DSLRegistry', 'has', dsl)),
+    );
+  }
+  getAll(): ReadonlyMap<string, DSLEvaluator> {
+    return run('DSLRegistry', 'getAll', () =>
+      inner(DSL_REGISTRIES, this, 'DSLRegistry', 'getAll').getAll(),
+    );
+  }
+  versions(): Record<string, string> {
+    return run('DSLRegistry', 'versions', () =>
+      inner(DSL_REGISTRIES, this, 'DSLRegistry', 'versions').versions(),
+    );
+  }
+}
 Object.defineProperty(ModelRegistry, 'name', { value: 'ModelRegistry' });
 Object.defineProperty(DSLRegistry, 'name', { value: 'DSLRegistry' });
 export { ModelRegistry, DSLRegistry };

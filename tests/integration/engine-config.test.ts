@@ -201,11 +201,17 @@ describe('AH6: the constructor options', () => {
     refused({ timeout: Object.create({ pipeline: 5 }) }, '/timeout');
   });
 
-  it('a polluted Object.prototype is not read as an option (AI4 d)', () => {
+  it('a polluted Object.prototype is not read as an option (AI4 d)', async () => {
     (Object.prototype as Record<string, unknown>)['dryRun'] = true;
     try {
-      const engine = build({});
-      expect((engine as unknown as { dryRun: boolean }).dryRun).toBe(false);
+      // `dryRun` stays false: the evaluation is saved.
+      const adapter = new InMemorySnapshotAdapter();
+      const engine = build({ snapshot: adapter });
+      await engine.evaluate(
+        [],
+        makeInput({ meta: { tenantId: 't', effectiveDate: new Date('2025-01-01') } }),
+      );
+      expect(await adapter.exists(makeInput().requestId)).toBe(true);
     } finally {
       delete (Object.prototype as Record<string, unknown>)['dryRun'];
     }

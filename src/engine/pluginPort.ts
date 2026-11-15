@@ -8,6 +8,7 @@ import { symbolText } from '../utils/symbolText.js';
 import { types } from 'node:util';
 import { raised } from './trust.js';
 import { clipText } from '../utils/weight.js';
+import { findOnChain, isProxy } from '../utils/reflect.js';
 
 let readers = 0;
 let registrations = 0;
@@ -94,26 +95,27 @@ export function isPluginFault(value: unknown): value is PluginFaultError {
   return typeof value === 'object' && value !== null && FAULT_TEXT.has(value);
 }
 
+/** A Proxy met on the prototype chain of a thrown value: the value is described by a fixed text. */
+const PROXY_ON_CHAIN = Symbol('a Proxy on the chain');
+
 /**
- * A text property of a thrown value, read by DESCRIPTOR: an own or inherited data property that
- * holds a string. An accessor is never run (own or inherited), so no getter of the caller or of a
- * plugin executes while a failure is described; the inherited `name` of a native error is still
- * read (it is a data property of its prototype). The limit, stated: a Proxy's
- * `getOwnPropertyDescriptor` and `getPrototypeOf` traps are consulted by the reflection calls.
+ * A text property of a thrown value, read by DESCRIPTOR through the one chain walk: an own or
+ * inherited data property that holds a string. An accessor is never run (own or inherited), so no
+ * getter of the caller or of a plugin executes while a failure is described; the inherited `name`
+ * of a native error is still read (it is a data property of its prototype). A Proxy anywhere on the
+ * chain is met before any of its traps can run (AL3).
  */
-function property(value: object, key: string, max: number): string | undefined {
+function property(
+  value: object,
+  key: string,
+  max: number,
+): string | undefined | typeof PROXY_ON_CHAIN {
   try {
-    let holder: object | null = value;
-    for (let depth = 0; holder !== null && depth < 16; depth += 1) {
-      const descriptor = Object.getOwnPropertyDescriptor(holder, key);
-      if (descriptor !== undefined) {
-        if (!('value' in descriptor)) return undefined;
-        const answer: unknown = descriptor.value;
-        return typeof answer === 'string' ? clipped(answer, max) : undefined;
-      }
-      holder = Object.getPrototypeOf(holder) as object | null;
-    }
-    return undefined;
+    const found = findOnChain(value, key);
+    if (found.kind === 'proxy') return PROXY_ON_CHAIN;
+    return found.kind === 'data' && typeof found.value === 'string'
+      ? clipped(found.value, max)
+      : undefined;
   } catch {
     return undefined;
   }
@@ -131,11 +133,18 @@ export function faultOf(thrown: unknown): PluginFault {
     if (typeof thrown === 'string') return { name: 'Error', message: clipped(thrown, 1024) };
     if ((typeof thrown === 'object' && thrown !== null) || typeof thrown === 'function') {
       // A Proxy is described by a fixed text: none of its traps (descriptor, prototype) is run.
-      if (types.isProxy(thrown)) return { name: 'Error', message: '(a Proxy)' };
-      const name = property(thrown, 'name', 128) ?? 'Error';
-      const message = property(thrown, 'message', 1024) ?? '';
+      // So is a value with a Proxy on its prototype chain (AL3).
+      const proxied = { name: 'Error', message: '(a Proxy)' };
+      if (isProxy(thrown)) return proxied;
+      const name = property(thrown, 'name', 128);
+      const message = property(thrown, 'message', 1024);
       const code = property(thrown, 'code', 64);
-      return code === undefined ? { name, message } : { name, message, code };
+      if (name === PROXY_ON_CHAIN || message === PROXY_ON_CHAIN || code === PROXY_ON_CHAIN) {
+        return proxied;
+      }
+      return code === undefined
+        ? { name: name ?? 'Error', message: message ?? '' }
+        : { name: name ?? 'Error', message: message ?? '', code };
     }
     let shown: string;
     try {
@@ -182,13 +191,27 @@ type Fn = (...args: never[]) => unknown;
 const promiseThen = Promise.prototype.then;
 const noop = (): void => undefined;
 
-/** True for a thenable that is not a native promise: an object or function with a `then` function. */
+/**
+ * The `then` of a thenable that is not a native promise. A plugin's own Proxy is plugin code and is
+ * read as such, in the reader (B85). Otherwise the one chain walk (AL3): an own or inherited data
+ * function; a Proxy further up the chain is never asked and is a breach, like an accessor `then`
+ * (never run) and a chain too long.
+ */
 function thenOf(value: unknown): Fn | undefined {
   if ((typeof value !== 'object' || value === null) && typeof value !== 'function') {
     return undefined;
   }
-  const then: unknown = (value as { then?: unknown }).then;
-  return typeof then === 'function' ? (then as Fn) : undefined;
+  if (isProxy(value)) {
+    const then: unknown = (value as { then?: unknown }).then;
+    return typeof then === 'function' ? (then as Fn) : undefined;
+  }
+  const found = findOnChain(value, 'then');
+  if (found.kind === 'proxy') throw breach('returned a value with a Proxy on its prototype chain');
+  if (found.kind === 'accessor') throw breach('returned a value whose then is an accessor');
+  if (found.kind === 'too long') throw breach('returned a value whose prototype chain is too long');
+  return found.kind === 'data' && typeof found.value === 'function'
+    ? (found.value as Fn)
+    : undefined;
 }
 
 /**
@@ -197,7 +220,7 @@ function thenOf(value: unknown): Fn | undefined {
  * captured `Promise.prototype.then`, never its own `then`. A foreign thenable is handed a resolver
  * and a rejecter that both neutralize what they receive (a rejected promise, a thenable inside a
  * thenable), to a stated limit of `MAX_THENABLE_LAYERS` layers; past it, what is left is the
- * plugin's own (B85). The CALLER's values are never called: see `callCaller`.
+ * plugin's own (B85). The CALLER's values are never called: their callbacks cross `callerCopy.ts`.
  */
 export const MAX_THENABLE_LAYERS = 64;
 
@@ -219,15 +242,6 @@ export function neutralize(value: unknown, depth = 0): void {
       // a thenable that throws is already a fault; a Proxy over a promise cannot be reached
     }
   });
-}
-
-/** A native promise a CALLER's callback returned: handled by the captured intrinsic, nothing else. */
-function neutralizeNative(value: unknown): void {
-  try {
-    if (types.isPromise(value)) Reflect.apply(promiseThen, value, [undefined, noop]);
-  } catch {
-    // a promise that cannot be reached stays the caller's
-  }
 }
 
 /**
@@ -256,49 +270,6 @@ export function callSync(fn: Fn, thisArg: unknown, args: unknown[]): unknown {
     }
     return result;
   });
-}
-
-/**
- * Calls a function the CALLER gave (`onSnapshotError`, `inputSeed.derive`), synchronous by
- * contract. A throw is a fault (text). The result is never read before it is checked: a Proxy is
- * refused without a trap; a native promise gets the captured rejection handler and is refused; a
- * value that has a `then` (an own or inherited data function, or an accessor, told by descriptors
- * and never read) is refused as a thenable and never called.
- */
-export function callCaller(fn: Fn, thisArg: unknown, args: unknown[]): unknown {
-  return reading(() => {
-    let result: unknown;
-    try {
-      result = Reflect.apply(fn, thisArg, args);
-    } catch (error) {
-      throw faultFrom(error);
-    }
-    if ((typeof result !== 'object' || result === null) && typeof result !== 'function') {
-      return result;
-    }
-    if (types.isProxy(result)) throw breach('returned a Proxy, which this callback may not return');
-    if (types.isPromise(result)) {
-      neutralizeNative(result);
-      throw breach('returned a promise, which the contract of this callback does not allow');
-    }
-    if (hasThenDescriptor(result)) {
-      throw breach('returned a thenable, which the contract of this callback does not allow');
-    }
-    return result;
-  });
-}
-
-/** True when `value` has a `then` by descriptor, own or inherited: a function, or an accessor. */
-function hasThenDescriptor(value: object): boolean {
-  let holder: object | null = value;
-  for (let depth = 0; holder !== null && depth < 16; depth += 1) {
-    const descriptor = Object.getOwnPropertyDescriptor(holder, 'then');
-    if (descriptor !== undefined) {
-      return !('value' in descriptor) || typeof descriptor.value === 'function';
-    }
-    holder = Object.getPrototypeOf(holder) as object | null;
-  }
-  return false;
 }
 
 /**

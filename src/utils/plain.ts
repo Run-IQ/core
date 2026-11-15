@@ -2,47 +2,65 @@
 // a non-list object whose prototype is `null`, or `Object.prototype` of this realm or of another.
 // Core cannot import it (spec does not export it), so it is repeated here exactly, and a test
 // holds the two together on the same cases. The engine decides plainness once per object, from
-// one `Object.getPrototypeOf`, and never asks spec about the original.
+// one `Object.getPrototypeOf`, and never asks spec about the original. The prototype is foreign
+// data: it is read through the captured built-ins, and a Proxy anywhere it would be asked is not
+// plain, decided before any of its traps can run (AL3).
+
+import {
+  ARRAY_PROTOTYPE,
+  OBJECT_PROTOTYPE,
+  getOwnPropertyDescriptor,
+  getPrototypeOf,
+  isProxy,
+  ownData,
+  ownKeys,
+  timeOf,
+} from './reflect.js';
+
+/** The function `proto.constructor` names, by own data descriptors only, when it is `name` of `proto`. */
+function constructorNamed(proto: object, name: string): boolean {
+  const ctor = ownData(proto, 'constructor');
+  if (typeof ctor !== 'function' || isProxy(ctor)) return false;
+  return ownData(ctor, 'name') === name && ownData(ctor, 'prototype') === proto;
+}
 
 /** True for `Object.prototype` of another realm (spec's `isForeignObjectPrototype`). */
 function isForeignObjectPrototype(proto: unknown): boolean {
-  if (proto === null || typeof proto !== 'object') return false;
-  if (Object.getPrototypeOf(proto) !== null || Object.keys(proto).length > 0) return false;
-  const ctor: unknown = Object.getOwnPropertyDescriptor(proto, 'constructor')?.value;
-  return (
-    typeof ctor === 'function' &&
-    ctor.name === 'Object' &&
-    (ctor as { prototype?: unknown }).prototype === proto
-  );
+  if (proto === null || typeof proto !== 'object' || isProxy(proto)) return false;
+  if (getPrototypeOf(proto) !== null) return false;
+  // `Object.prototype` of a realm has no enumerable own key.
+  for (const key of ownKeys(proto)) {
+    if (typeof key === 'string' && getOwnPropertyDescriptor(proto, key)?.enumerable === true) {
+      return false;
+    }
+  }
+  return constructorNamed(proto, 'Object');
 }
 
 /** True when an object with this prototype is plain (and is not a list). */
 export function isPlainPrototype(proto: unknown): boolean {
-  return proto === null || proto === Object.prototype || isForeignObjectPrototype(proto);
+  return proto === null || proto === OBJECT_PROTOTYPE || isForeignObjectPrototype(proto);
 }
 
 /** True when a list with this prototype is a plain list: `Array.prototype` of this realm or another. */
 export function isArrayPrototype(proto: unknown): boolean {
-  if (proto === Array.prototype) return true;
-  if (proto === null || typeof proto !== 'object') return false;
-  const ctor: unknown = Object.getOwnPropertyDescriptor(proto, 'constructor')?.value;
-  return (
-    typeof ctor === 'function' &&
-    ctor.name === 'Array' &&
-    (ctor as { prototype?: unknown }).prototype === proto &&
-    isForeignObjectPrototype(Object.getPrototypeOf(proto))
-  );
+  if (proto === ARRAY_PROTOTYPE) return true;
+  if (proto === null || typeof proto !== 'object' || isProxy(proto)) return false;
+  return constructorNamed(proto, 'Array') && isForeignObjectPrototype(getPrototypeOf(proto));
 }
 
-/** True for a `Date` of any realm: the brand check, not the prototype. */
+/** True for a `Date` of any realm: the brand check (its internal slot), not the prototype. */
 export function isDateObject(value: object): boolean {
   try {
-    Date.prototype.getTime.call(value);
+    timeOf(value);
     return true;
   } catch {
     return false;
   }
 }
+
+/** The markers the engine made, by identity: never told by class or by a field. */
+const MARKERS = new WeakSet<object>();
 
 /**
  * What stands in the copy for an object that is not plain (a class instance, a `Map`, a typed
@@ -51,5 +69,15 @@ export function isDateObject(value: object): boolean {
  * pointer, and nothing the caller or a plugin holds reaches the engine.
  */
 export class NotPlain {
-  constructor(readonly description: string) {}
+  constructor(readonly description: string) {
+    MARKERS.add(this);
+    Object.freeze(this);
+  }
+}
+
+/** The kind a marker the engine made stands for; `undefined` for any other value. */
+export function markerKind(value: unknown): string | undefined {
+  return typeof value === 'object' && value !== null && MARKERS.has(value)
+    ? (value as NotPlain).description
+    : undefined;
 }

@@ -1,5 +1,6 @@
 import { types } from 'node:util';
 import type { SpecError } from '@run-iq/spec';
+import { findOnChain, isProxy } from './reflect.js';
 
 /**
  * Tells what an error is without `instanceof` (which a subclass, a forged prototype or a patched
@@ -8,23 +9,15 @@ import type { SpecError } from '@run-iq/spec';
  * and no trap of the thrown value runs. Used only on values that engine code or spec produced.
  */
 function dataString(value: object, key: string): string | undefined {
-  let holder: object | null = value;
-  for (let depth = 0; holder !== null && depth < 16; depth += 1) {
-    const descriptor = Object.getOwnPropertyDescriptor(holder, key);
-    if (descriptor !== undefined) {
-      return 'value' in descriptor && typeof descriptor.value === 'string'
-        ? descriptor.value
-        : undefined;
-    }
-    holder = Object.getPrototypeOf(holder) as object | null;
-  }
-  return undefined;
+  // The one chain walk (AL3): a Proxy on the chain answers nothing, and none of its traps runs.
+  const found = findOnChain(value, key);
+  return found.kind === 'data' && typeof found.value === 'string' ? found.value : undefined;
 }
 
 /** True for a native error whose `name` is `name` (`SpecError`, `RangeError`, `TypeError`). */
 export function isErrorNamed(value: unknown, name: string): boolean {
   if (typeof value !== 'object' || value === null) return false;
-  if (types.isProxy(value) || !types.isNativeError(value)) return false;
+  if (isProxy(value) || !types.isNativeError(value)) return false;
   return dataString(value, 'name') === name;
 }
 

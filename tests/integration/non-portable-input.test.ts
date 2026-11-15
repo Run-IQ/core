@@ -94,7 +94,7 @@ describe('input values that are not portable JSON are refused before any hook', 
   it('a hole in a list', async () => {
     // eslint-disable-next-line no-sparse-arrays
     const error = await refused(setup(), { x: [1, , 3] });
-    expect(error.reasons).toEqual(['/data/x has a hole at index 1: arrays must be dense']);
+    expect(error.reasons).toEqual(['/data/x/1 is a hole: a list must be dense']);
   });
 
   it('names every offending value, not only the first', async () => {
