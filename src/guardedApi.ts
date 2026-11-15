@@ -26,6 +26,7 @@ import type { DslDescriptor, ModelDescriptor } from './types/plugin.js';
 import type { Rule } from './types/rule.js';
 import type { Reads } from './context/reads.js';
 import { handleThrown } from './utils/reflect.js';
+import { undetermined as undeterminedImpl } from './engine/undetermined.js';
 
 /**
  * The functions and classes the package exports, as callers use them. Each throws engine errors
@@ -56,6 +57,8 @@ export const readsOf = guard(
 export const buildContext = guard('buildContext', buildContextImpl, true);
 export const formatPointer = guard('formatPointer', formatPointerImpl, true);
 export const parsePointer = guard('parsePointer', parsePointerImpl, true);
+// A model builds it from its own data: the arguments are copied and a bad one is an engine error.
+export const undetermined = guard('undetermined', undeterminedImpl, true);
 
 // The registries the package exports. They do not extend the engine's own classes: each holds an
 // engine registry in a WeakMap, out of reach, so that no unguarded method or constructor is on their
