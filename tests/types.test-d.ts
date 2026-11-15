@@ -35,6 +35,7 @@ import type {
   RuleSetRef,
   EvaluationResult,
   FactEncoder,
+  ModelDescriptor,
   ModelRegistry,
   OutputDeclaration,
   OutputType,
@@ -129,7 +130,7 @@ describe('CalculationModel (outputs)', () => {
     expectTypeOf(obligations).toMatchTypeOf<
       Parameters<PluginContext['modelRegistry']['register']>[0]
     >();
-    expectTypeOf<ReturnType<ModelRegistry['get']>>().toEqualTypeOf<CalculationModel<OutputValue>>();
+    expectTypeOf<ReturnType<ModelRegistry['get']>>().toEqualTypeOf<ModelDescriptor>();
   });
 
   it('lets a plugin provide models of any output type', () => {

@@ -10,6 +10,7 @@ import { copyCallerData } from '../../src/engine/callerCopy.js';
 import { isErrorNamed } from '../../src/utils/brand.js';
 import { frozenErrorCopy } from '../../src/utils/frozenCopy.js';
 import { isArrayPrototype, isPlainPrototype } from '../../src/utils/plain.js';
+import { MAX_CHAIN, ownData } from '../../src/utils/reflect.js';
 import {
   CallbackError,
   EngineConfigError,
@@ -21,6 +22,8 @@ import {
   DuplicateRequestError,
   hashParams,
   readsOf,
+  ModelRegistry,
+  DSLRegistry,
 } from '../../src/index.js';
 import { makeInput, makeRule, StubModel } from '../helpers.js';
 
@@ -191,6 +194,8 @@ describe('AL2: the snapshot adapter answers through one gate, and then is never 
     ).evaluate(rules(), input());
     expect(result.requestId).toBe('test-request-001');
     expect(told).toHaveLength(1);
+    expect(told[0]).toBeInstanceOf(SnapshotFailureError);
+    expect(causeOf(told[0])).toBe('save must return a native promise, not an object');
     expect(runs).toBe(0);
   });
 
@@ -226,7 +231,32 @@ describe('AL2: the snapshot adapter answers through one gate, and then is never 
       );
       expect(result.requestId, what).toBe('test-request-001');
       expect(told, what).toHaveLength(1);
-      expect((told[0] as Error).message, what).toBe(reason);
+      // MR3: what onSnapshotError is told is the engine's own error, frozen, the reason as text.
+      expect(told[0], what).toBeInstanceOf(SnapshotFailureError);
+      expect(Object.isFrozen(told[0]), what).toBe(true);
+      expect((told[0] as Error).message, what).toBe('Snapshot save failed');
+      expect(causeOf(told[0]), what).toBe(reason);
+    }
+    // MR4: a value the copier refuses is named once, in the copier's words.
+    for (const [what, value, reason] of [
+      [
+        'a String object',
+        Object('id'),
+        'save must resolve to the snapshot id: /snapshot/save must be a plain object',
+      ],
+      [
+        'a Proxy',
+        new Proxy({}, {}),
+        'save must resolve to the snapshot id: /snapshot/save must not be a Proxy',
+      ],
+    ] as const) {
+      const strict = await rejection(() =>
+        engineWith({ exists: async () => false, save: async () => value }).evaluate(
+          rules(),
+          input(),
+        ),
+      );
+      expect(causeOf(strict), what).toBe(reason);
     }
     // The bound is inclusive, and any well-formed id is the adapter's to choose.
     for (const id of ['a'.repeat(256), 'snap-1', 'é']) {
@@ -621,6 +651,64 @@ describe('AL8: one inbound copier', () => {
   });
 });
 
+describe('MR1: a caller rule that is not a plain object, or a member that is not data (B12)', () => {
+  const engine = () => new PPEEngine({ plugins: [host()], dsls: [], strict: false });
+  const valid = () => makeRule({ id: 'tax', model: 'tax' });
+  const roots: Array<[string, unknown, string]> = [
+    ['a function', () => 1, 'a function'],
+    ['a symbol', Symbol('s'), 'a symbol'],
+    ['a number', 5, 'a number'],
+    ['a string', 'x', 'a string'],
+    ['a boolean', true, 'a boolean'],
+    ['a bigint', 1n, 'a bigint'],
+    ['null', null, 'null'],
+    ['undefined', undefined, 'undefined'],
+    ['a list', [], 'a list'],
+    ['a Date', new Date(0), 'a Date'],
+    ['a class instance', new (class RuleCls {})(), 'RuleCls'],
+    ['a Proxy', new Proxy({}, {}), 'a Proxy'],
+  ];
+
+  it.each(roots)(
+    'a rule that is %s refuses the call, with its pointer',
+    async (_what, root, kind) => {
+      const error = await rejection(() => engine().evaluate([valid(), root] as never, makeInput()));
+      expect(error).toBeInstanceOf(ValidationError);
+      expect((error as ValidationError).message).toBe('Invalid rules');
+      expect((error as ValidationError).reasons).toEqual([
+        `rules/1 is not a plain object: ${kind}`,
+      ]);
+    },
+  );
+
+  it.each([
+    ['a function', () => 1],
+    ['a symbol', Symbol('s')],
+  ] as const)(
+    'a member that is %s excludes only that rule, with its pointer',
+    async (kind, member) => {
+      const result = await engine().evaluate(
+        [{ ...makeRule({ id: 'bad', model: 'tax' }), params: { f: member } } as never, valid()],
+        makeInput(),
+      );
+      expect(result.skippedRules.map((skip) => [skip.reason, skip.detail])).toEqual([
+        ['INVALID_RULE', `Invalid rule bad@1: /params/f is not a plain object: ${kind}`],
+      ]);
+      expect(result.appliedRules.map((rule) => rule.id)).toEqual(['tax']);
+    },
+  );
+
+  it('in the input, a function and a symbol are still named in spec words (B5), each one', async () => {
+    const error = await rejection(() =>
+      engine().evaluate([valid()], makeInput({ data: { f: () => 1, s: Symbol('q') } as never })),
+    );
+    expect((error as ValidationError).reasons).toEqual([
+      '/data/f is not JSON: a function',
+      '/data/s is not JSON: a symbol',
+    ]);
+  });
+});
+
 describe('the rest of the copier and the callbacks: each rule held by a test', () => {
   it('a cycle is refused with its path; a value shared by two members is not a cycle', () => {
     const cyclic: Record<string, unknown> = { a: 1 };
@@ -706,5 +794,149 @@ describe('the rest of the copier and the callbacks: each rule held by a test', (
     );
     expect(tooDeep).toBeInstanceOf(EngineLimitError);
     expect((tooDeep as EngineLimitError).limit).toBe('maxInputDepth');
+  });
+});
+
+describe('MR5: the exported registries hand out frozen descriptors only (B30, AD5)', () => {
+  /** Every value reachable from `value`, deep-frozen and with no function: the descriptor is data. */
+  const isFrozenData = (value: unknown): boolean => {
+    if (typeof value === 'function') return false;
+    if (typeof value !== 'object' || value === null) return true;
+    if (!Object.isFrozen(value) || value instanceof Map) return false;
+    return Object.values(value).every(isFrozenData);
+  };
+
+  it('ModelRegistry: get and getAll return frozen data, never the model nor a live Map', () => {
+    const model = new StubModel('tax', 1);
+    const registry = new ModelRegistry();
+    registry.register(model);
+    const one = registry.get('tax');
+    expect(one).not.toBe(model);
+    expect(isFrozenData(one)).toBe(true);
+    expect((one as { name: string }).name).toBe('tax');
+    const all = registry.getAll();
+    expect(Array.isArray(all)).toBe(true);
+    expect(isFrozenData(all)).toBe(true);
+    expect(all).toEqual([one]);
+  });
+
+  it('DSLRegistry: get and getAll return frozen data, never the evaluator nor a live Map', () => {
+    const evaluator = { dsl: 'd', version: '1.0.0', evaluate: () => true };
+    const registry = new DSLRegistry();
+    registry.register(evaluator);
+    const one = registry.get('d');
+    expect(one).not.toBe(evaluator);
+    expect(isFrozenData(one)).toBe(true);
+    expect(registry.get('none')).toBeUndefined();
+    const all = registry.getAll();
+    expect(Array.isArray(all)).toBe(true);
+    expect(isFrozenData(all)).toBe(true);
+    expect(all).toEqual([one]);
+  });
+});
+
+describe('MR6: the rest of the walk and copy rules, each held by a test', () => {
+  /** `value` with `levels` plain objects between it and the object that holds `key`. */
+  const deepChain = <T extends object>(value: T, levels: number, key: string, held: unknown): T => {
+    let top: object = { [key]: held };
+    for (let level = 0; level < levels; level += 1) top = Object.create(top) as object;
+    return Object.setPrototypeOf(value, top) as T;
+  };
+
+  it('a callback answer whose prototype chain is longer than the walk is refused, by name', async () => {
+    let runs = 0;
+    const answer = deepChain(new Uint8Array(32), MAX_CHAIN, 'then', () => void (runs += 1));
+    const error = await rejection(() =>
+      new PPEEngine({
+        plugins: [host()],
+        dsls: [],
+        strict: false,
+        inputSeed: { derive: () => answer },
+      }).evaluate(rules(), makeInput()),
+    );
+    expect(error).toBeInstanceOf(CallbackError);
+    expect((error as Error).message).toBe(
+      'callback inputSeed.derive failed: returned a value whose prototype chain is too long',
+    );
+    expect(runs).toBe(0);
+  });
+
+  it('an adapter whose method is past the longest chain is refused at construction', () => {
+    const adapter = deepChain({}, MAX_CHAIN, 'exists', async () => false);
+    Object.defineProperty(adapter, 'save', { value: async () => 'id', enumerable: true });
+    const error = outcome(
+      () =>
+        new PPEEngine({ plugins: [host()], dsls: [], strict: false, snapshot: adapter as never }),
+    );
+    expect(error).toBeInstanceOf(EngineConfigError);
+    expect((error as EngineConfigError).path).toBe('/snapshot/exists');
+    expect((error as EngineConfigError).reason).toBe('has a prototype chain too long');
+  });
+
+  it('a rule copy stops at its own bounds, before a later member is read', async () => {
+    const later = { later: Object.defineProperty({}, 'z', { enumerable: true, get: () => 1 }) };
+    const engine = (limits: Record<string, number>) =>
+      new PPEEngine({ plugins: [host()], dsls: [], strict: false, limits });
+    const rule = (params: object) => ({ ...makeRule({ id: 'tax', model: 'tax' }), params });
+    const wide = await rejection(() =>
+      engine({ maxRuleLeaves: 20 }).evaluate(
+        [rule({ xs: Array.from({ length: 50 }, (_, index) => index), ...later })] as never,
+        makeInput(),
+      ),
+    );
+    expect(wide).toBeInstanceOf(EngineLimitError);
+    expect((wide as EngineLimitError).limit).toBe('maxRuleLeaves');
+    let deep: Record<string, unknown> = { leaf: 1 };
+    for (let level = 0; level < 40; level += 1) deep = { deep };
+    const tall = await rejection(() =>
+      engine({ maxInputDepth: 5 }).evaluate([rule({ deep, ...later })] as never, makeInput()),
+    );
+    expect(tall).toBeInstanceOf(EngineLimitError);
+    expect((tall as EngineLimitError).limit).toBe('maxInputDepth');
+  });
+
+  it('a wide record past the node bound is refused before its members are read (MR7)', async () => {
+    const data: Record<string, unknown> = {};
+    for (let index = 0; index < 50; index += 1) data[`k${index}`] = index;
+    Object.defineProperty(data, 'z', { enumerable: true, get: () => 1 });
+    const error = await rejection(() =>
+      new PPEEngine({
+        plugins: [host()],
+        dsls: [],
+        strict: false,
+        limits: { maxInputLeaves: 10 },
+      }).evaluate(rules(), makeInput({ data })),
+    );
+    expect(error).toBeInstanceOf(EngineLimitError);
+    expect((error as EngineLimitError).limit).toBe('maxInputLeaves');
+  });
+
+  it('the default depth bound of the copier: 256 levels below the root, not 257', () => {
+    const nest = (levels: number): unknown => {
+      let value: unknown = 1;
+      for (let level = 0; level < levels; level += 1) value = { a: value };
+      return value;
+    };
+    // `levels` objects: the deepest is at depth levels - 1.
+    expect(() => copyCallerData(nest(257), '/x')).not.toThrow();
+    const error = outcome(() => copyCallerData(nest(258), '/x'));
+    expect(error).toBeInstanceOf(EngineConfigError);
+    expect((error as EngineConfigError).reason).toBe('is nested too deeply');
+  });
+
+  it('a prototype named Object whose constructor holds another prototype is not plain', () => {
+    const fake = Object.create(null) as object;
+    const constructor = function Object(): void {};
+    Object.defineProperty(fake, 'constructor', { value: constructor });
+    expect(constructor.prototype).not.toBe(fake);
+    expect(isPlainPrototype(fake)).toBe(false);
+    const error = outcome(() => copyCallerData(Object.create(fake), '/x'));
+    expect((error as EngineConfigError).reason).toBe('must be a plain object');
+  });
+
+  it('ownData asks a Proxy nothing', () => {
+    const log: string[] = [];
+    expect(ownData(recording({ x: 1 }, log), 'x')).toBeUndefined();
+    expect(log).toEqual([]);
   });
 });
