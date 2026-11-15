@@ -23,6 +23,8 @@ import type { CalculationModel } from './types/model.js';
 import type { OutputValue } from './types/output.js';
 import type { DSLEvaluator } from './types/dsl.js';
 import type { DslDescriptor, ModelDescriptor } from './types/plugin.js';
+import type { Rule } from './types/rule.js';
+import type { Reads } from './context/reads.js';
 
 /**
  * The functions and classes the package exports, as callers use them. Each throws engine errors
@@ -39,7 +41,17 @@ export const resolveLimits = guard('resolveLimits', resolveLimitsImpl, true);
 export const normalizeMeta = guard('normalizeMeta', normalizeMetaImpl, true);
 export const evaluationDate = guard('evaluationDate', evaluationDateImpl, true);
 // Only the rule is the caller's data; the DSL and the model are plugin objects, read by the port.
-export const readsOf = guard('readsOf', readsOfImpl, [0]);
+// `readsOf` takes three parameters: its fourth (the crossing of an evaluation) is the engine's own,
+// out of reach of a caller.
+export const readsOf = guard(
+  'readsOf',
+  readsOfImpl as (
+    rule: Rule,
+    dsl: DSLEvaluator | undefined,
+    model: CalculationModel<OutputValue> | undefined,
+  ) => Reads,
+  [0],
+);
 export const buildContext = guard('buildContext', buildContextImpl, true);
 export const formatPointer = guard('formatPointer', formatPointerImpl, true);
 export const parsePointer = guard('parsePointer', parsePointerImpl, true);

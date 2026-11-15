@@ -13,12 +13,14 @@ import { isArrayPrototype, isPlainPrototype } from '../../src/utils/plain.js';
 import {
   CallbackError,
   EngineConfigError,
+  EngineLimitError,
   PluginHookError,
   UnexpectedEngineError,
   SnapshotFailureError,
   ValidationError,
   DuplicateRequestError,
   hashParams,
+  readsOf,
 } from '../../src/index.js';
 import { makeInput, makeRule, StubModel } from '../helpers.js';
 
@@ -351,6 +353,9 @@ describe('AL3: no prototype-chain walk runs a trap of a Proxy on the chain', () 
         }).evaluate(rules(), makeInput()),
       );
       expect(after).toBeInstanceOf(PluginHookError);
+      expect((after as Error).message).toBe(
+        'plugin host afterEvaluate failed: returned a value with a Proxy on its prototype chain',
+      );
 
       const thrower = {
         name: 'thrower',
@@ -387,6 +392,7 @@ describe('AL3: no prototype-chain walk runs a trap of a Proxy on the chain', () 
       const error = Object.setPrototypeOf(new Error('x'), above({}, depth - 1, log)) as Error;
       expect(isErrorNamed(error, 'Error')).toBe(false);
       expect(frozenErrorCopy(above({}, depth, log))).toBe('[object Object]');
+      expect(frozenErrorCopy(recording(new Error('x'), log))).toBe('[a Proxy]');
       expect(isPlainPrototype(above({}, depth - 1, log))).toBe(false);
       expect(isArrayPrototype(above({}, depth - 1, log))).toBe(false);
       expect(log).toEqual([]);
@@ -566,5 +572,93 @@ describe('AL8: one inbound copier', () => {
     expect(result.skippedRules[0]?.detail).toBe(
       'Invalid rule tax@1: /params/b is not a plain object: Box',
     );
+  });
+});
+
+describe('the rest of the copier and the callbacks: each rule held by a test', () => {
+  it('a cycle is refused with its path; a value shared by two members is not a cycle', () => {
+    const cyclic: Record<string, unknown> = { a: 1 };
+    cyclic['self'] = cyclic;
+    const error = outcome(() => hashParams(cyclic));
+    expect(error).toBeInstanceOf(ValidationError);
+    expect((error as ValidationError).reasons).toEqual(['/hashParams/0/self is a cycle']);
+    const shared = { k: 1 };
+    expect(hashParams({ a: shared, b: shared })).toBe(hashParams({ a: { k: 1 }, b: { k: 1 } }));
+  });
+
+  it('a callback answer with an accessor then is refused as a thenable, its getter never run', async () => {
+    let runs = 0;
+    const answer = Object.defineProperty(new Uint8Array(32), 'then', {
+      get: () => {
+        runs += 1;
+        return undefined;
+      },
+    });
+    const error = await rejection(() =>
+      new PPEEngine({
+        plugins: [host()],
+        dsls: [],
+        strict: false,
+        inputSeed: { derive: () => answer },
+      }).evaluate(rules(), makeInput()),
+    );
+    expect(error).toBeInstanceOf(CallbackError);
+    expect((error as Error).message).toBe(
+      'callback inputSeed.derive failed: returned a thenable, which the contract of this callback does not allow',
+    );
+    expect(runs).toBe(0);
+  });
+
+  it('readsOf takes its three declared parameters: a fourth argument is never read', () => {
+    const model = {
+      name: 'm',
+      version: '1.0.0',
+      validateParams: () => ({ valid: true }),
+      calculate: () => 0,
+      listVariables: () => ['/data/a'],
+    };
+    const rule = makeRule({ id: 'r', model: 'm' });
+    const log: string[] = [];
+    const call = readsOf as unknown as (...args: unknown[]) => unknown;
+    const withFourth = call(rule, undefined, model, recording({}, log));
+    expect(log).toEqual([]);
+    expect(withFourth).toEqual(readsOf(rule, undefined, model as never));
+  });
+
+  it('the rules of one evaluation share one copy budget: the copy stops at the rule past it', async () => {
+    const engine = new PPEEngine({
+      plugins: [host()],
+      dsls: [],
+      strict: false,
+      limits: { maxRuleSetNodes: 60, maxRuleLeaves: 40 },
+    });
+    const params = { xs: Array.from({ length: 20 }, (_, index) => index) };
+    const given = [1, 2, 3].map((n) => makeRule({ id: `r${n}`, model: 'tax', params }));
+    const error = await rejection(() => engine.evaluate(given, makeInput()));
+    expect(error).toBeInstanceOf(EngineLimitError);
+    // The copier's count when the second rule is copied (the rule reader alone would say 80).
+    expect((error as EngineLimitError).actual).toBe(62);
+    expect((error as EngineLimitError).limit).toBe('maxRuleSetNodes');
+  });
+
+  it('the input copy stops at its own bounds, before a later member is read', async () => {
+    // An accessor one level inside a later member: the copy, bounded, never reaches it.
+    const later = { later: Object.defineProperty({}, 'z', { enumerable: true, get: () => 1 }) };
+    const engine = (limits: Record<string, number>) =>
+      new PPEEngine({ plugins: [host()], dsls: [], strict: false, limits });
+    const wide = { xs: Array.from({ length: 50 }, (_, index) => index), ...later };
+    const tooMany = await rejection(() =>
+      engine({ maxInputLeaves: 10 }).evaluate(rules(), makeInput({ data: wide })),
+    );
+    expect(tooMany).toBeInstanceOf(EngineLimitError);
+    expect((tooMany as EngineLimitError).limit).toBe('maxInputLeaves');
+    let deep: Record<string, unknown> = { leaf: 1 };
+    for (let level = 0; level < 40; level += 1) deep = { deep };
+    const tall = { deep, ...later };
+    const tooDeep = await rejection(() =>
+      engine({ maxInputDepth: 5 }).evaluate(rules(), makeInput({ data: tall })),
+    );
+    expect(tooDeep).toBeInstanceOf(EngineLimitError);
+    expect((tooDeep as EngineLimitError).limit).toBe('maxInputDepth');
   });
 });
