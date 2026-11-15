@@ -1,6 +1,6 @@
 import { EngineConfigError } from '../errors/EngineConfigError.js';
 import { isEngineError } from '../errors/engineError.js';
-import { clipText } from '../utils/weight.js';
+import { clipText, hasLoneSurrogate } from '../utils/weight.js';
 import { NotPlain, isArrayPrototype, isPlainPrototype } from '../utils/plain.js';
 import { symbolText } from '../utils/symbolText.js';
 import {
@@ -428,11 +428,38 @@ function callCallerAsync(
   });
 }
 
+/** The longest snapshot id an adapter's `save` may resolve with (a declared bound). */
+export const MAX_SNAPSHOT_ID_LENGTH = 256;
+
+/**
+ * The value `save` resolves with is the id the adapter stored the snapshot under
+ * (`ISnapshotAdapter.save(): Promise<string>`, the key of `get`). It crosses the inbound copier
+ * like every value of the caller, then must be a well-formed string of 1 to
+ * `MAX_SNAPSHOT_ID_LENGTH` characters: anything else is a failed save, named.
+ */
+function checkSnapshotId(value: unknown): void {
+  const id = copyCallerData(value, '/snapshot/save', (path, reason) => {
+    return new TypeError(`save must resolve to the snapshot id: ${path} ${reason}`);
+  });
+  if (typeof id !== 'string') {
+    throw new TypeError(
+      `save must resolve to the snapshot id, a string, not ${id === null ? 'null' : typeof id}`,
+    );
+  }
+  if (id.length === 0) throw new TypeError('save must resolve to a non-empty snapshot id');
+  if (id.length > MAX_SNAPSHOT_ID_LENGTH) {
+    throw new TypeError(
+      `save must resolve to a snapshot id of at most ${MAX_SNAPSHOT_ID_LENGTH} characters, not ${id.length}`,
+    );
+  }
+  if (hasLoneSurrogate(id)) throw new TypeError('save must resolve to a well-formed snapshot id');
+}
+
 /** The snapshot adapter as the engine holds it: the captured functions, each answer gated. */
 export interface CapturedAdapter {
   /** `true` or `false`, or a rejection with the adapter's failure (or the refusal of its answer). */
   exists(requestId: string): Promise<boolean>;
-  /** Settles when the adapter's save did; the value it resolves with is not used. */
+  /** Settles when the adapter's save did, with a valid snapshot id (`checkSnapshotId`). */
   save(snapshot: Snapshot): Promise<void>;
 }
 
@@ -480,7 +507,8 @@ export function captureAdapter(given: unknown): CapturedAdapter | undefined {
       return value;
     },
     save: async (snapshot: Snapshot): Promise<void> => {
-      await callCallerAsync(save, given, [snapshot], 'save');
+      const { value } = await callCallerAsync(save, given, [snapshot], 'save');
+      checkSnapshotId(value);
     },
   });
 }

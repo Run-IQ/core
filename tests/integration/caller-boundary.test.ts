@@ -194,6 +194,52 @@ describe('AL2: the snapshot adapter answers through one gate, and then is never 
     expect(runs).toBe(0);
   });
 
+  it('the value save resolves with is checked: the snapshot id, a well-formed string of 1 to 256 characters', async () => {
+    const cases: Array<[string, unknown, string]> = [
+      ['undefined', undefined, 'save must resolve to the snapshot id, a string, not undefined'],
+      ['null', null, 'save must resolve to the snapshot id, a string, not null'],
+      ['a number', 7, 'save must resolve to the snapshot id, a string, not number'],
+      ['an object', { id: 'x' }, 'save must resolve to the snapshot id, a string, not object'],
+      ['an empty string', '', 'save must resolve to a non-empty snapshot id'],
+      [
+        'a 1 MB string',
+        'a'.repeat(1_048_576),
+        'save must resolve to a snapshot id of at most 256 characters, not 1048576',
+      ],
+      [
+        '257 characters',
+        'a'.repeat(257),
+        'save must resolve to a snapshot id of at most 256 characters, not 257',
+      ],
+      ['a lone surrogate', 'id\ud800', 'save must resolve to a well-formed snapshot id'],
+    ];
+    for (const [what, value, reason] of cases) {
+      const adapter = { exists: async () => false, save: async () => value };
+      const strict = await rejection(() => engineWith(adapter).evaluate(rules(), input()));
+      expect(strict, what).toBeInstanceOf(SnapshotFailureError);
+      expect(causeOf(strict), what).toBe(reason);
+      // Lenient: a save that failed, as the lenient rules say: onSnapshotError is told, once.
+      const told: unknown[] = [];
+      const result = await engineWith(adapter, false, (error) => void told.push(error)).evaluate(
+        rules(),
+        input(),
+      );
+      expect(result.requestId, what).toBe('test-request-001');
+      expect(told, what).toHaveLength(1);
+      expect((told[0] as Error).message, what).toBe(reason);
+    }
+    // The bound is inclusive, and any well-formed id is the adapter's to choose.
+    for (const id of ['a'.repeat(256), 'snap-1', 'é']) {
+      const told: unknown[] = [];
+      await engineWith(
+        { exists: async () => false, save: async () => id },
+        false,
+        (error) => void told.push(error),
+      ).evaluate(rules(), input());
+      expect(told, id.slice(0, 8)).toEqual([]);
+    }
+  });
+
   it('the adapter is read once at construction: a Proxy on its chain is refused with no trap', () => {
     for (const depth of [1, 3]) {
       const log: string[] = [];
