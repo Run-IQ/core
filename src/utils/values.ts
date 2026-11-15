@@ -1,5 +1,6 @@
 import { describeFault, faultOf } from '../engine/pluginPort.js';
 import type { Rule } from '../types/rule.js';
+import { handleThrown } from './reflect.js';
 
 /** True for an object that is neither `null` nor an array (any prototype). */
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -19,7 +20,8 @@ export function describeThrown(error: unknown): string {
   // thrown object is run, and nothing it holds is longer than the bound.
   try {
     return describeFault(faultOf(error));
-  } catch {
+  } catch (thrown) {
+    handleThrown(thrown);
     return '(unprintable error)';
   }
 }
@@ -29,7 +31,8 @@ export function isObject(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) return false;
   try {
     return !Array.isArray(value);
-  } catch {
+  } catch (thrown) {
+    handleThrown(thrown);
     return false;
   }
 }

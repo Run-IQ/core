@@ -8,6 +8,7 @@ import type { EvaluationTrace } from '../types/trace.js';
 import type { Snapshot } from '../types/snapshot.js';
 import { raiseLimit } from '../errors/EngineLimitError.js';
 import { DEFAULT_LIMITS } from '../limits.js';
+import { handleThrown } from '../utils/reflect.js';
 
 export class SnapshotSerializer {
   static serialize(
@@ -28,6 +29,7 @@ export class SnapshotSerializer {
       try {
         return structuredClone(value);
       } catch (error) {
+        handleThrown(error);
         if (isErrorNamed(error, 'RangeError')) return tooLong();
         throw error;
       }
@@ -62,6 +64,7 @@ export class SnapshotSerializer {
     try {
       text = JSON.stringify(snapshotWithoutChecksum);
     } catch (error) {
+      handleThrown(error);
       if (!isErrorNamed(error, 'RangeError')) throw error;
       return tooLong();
     }

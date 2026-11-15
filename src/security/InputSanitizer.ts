@@ -10,6 +10,7 @@ import { evaluationDate, normalizeMeta } from '../input/normalizeMeta.js';
 import type { NormalizedMeta } from '../input/normalizeMeta.js';
 import { DEFAULT_LIMITS } from '../limits.js';
 import type { EngineLimits } from '../limits.js';
+import { handleThrown } from '../utils/reflect.js';
 
 /**
  * The pointers of every `undefined` held in `value` (an object member or a list item, at any
@@ -64,7 +65,8 @@ export interface PreparedInput {
 const isRecord = (value: unknown): value is Record<string, unknown> => {
   try {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
-  } catch {
+  } catch (thrown) {
+    handleThrown(thrown);
     // A revoked Proxy: not an object the engine can read; it is named, not thrown raw.
     return false;
   }
@@ -106,6 +108,7 @@ export class InputSanitizer {
       dataIn = obj['data'];
       metaIn = obj['meta'];
     } catch (error) {
+      handleThrown(error);
       throw new ValidationError('Invalid evaluation input', [
         `input could not be read: ${describeThrown(error)}`,
       ]);
@@ -128,6 +131,7 @@ export class InputSanitizer {
       try {
         metaKeys = listKeys(meta, '/meta', reasons);
       } catch (error) {
+        handleThrown(error);
         reasons.push(`/meta could not be read: ${describeThrown(error)}`);
       }
       for (const key of metaKeys) {
@@ -161,6 +165,7 @@ export class InputSanitizer {
       try {
         member = meta[key];
       } catch (error) {
+        handleThrown(error);
         copier.unreadable(`/meta/${key}`, error);
         continue;
       }
@@ -206,6 +211,7 @@ export class InputSanitizer {
       // `validateProofInput` check them, so the type is not true yet.
       canonical = normalizeMeta(metaCopy as unknown as EvaluationInput['meta']);
     } catch (error) {
+      handleThrown(error);
       if (!isEngineErrorNamed(error, 'ValidationError')) throw error;
       reasons.push(...(error as ValidationError).reasons);
     }

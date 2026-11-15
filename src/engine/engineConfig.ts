@@ -7,6 +7,7 @@ import type { EngineLimits } from '../limits.js';
 import { readInputSeedConfig } from '../input/inputSeed.js';
 import type { InputSeedConfig } from '../input/inputSeed.js';
 import { describeFault, faultOf } from './pluginPort.js';
+import { handleThrown } from '../utils/reflect.js';
 
 /** The options `new PPEEngine` knows. Any other key is refused, whatever its value. */
 export const CONFIG_KEYS = [
@@ -52,6 +53,7 @@ export function readEngineConfig(config: unknown): ReadConfig {
   try {
     return read(config);
   } catch (error) {
+    handleThrown(error);
     if (isEngineError(error)) throw error;
     // A revoked Proxy, a trap or a getter that throws: named, not raw.
     throw new EngineConfigError(
@@ -148,6 +150,7 @@ function readLimits(given: unknown): EngineLimits {
   try {
     return resolveLimits(copyCallerValue(given, '/limits', { kind: 'record' }));
   } catch (error) {
+    handleThrown(error);
     return asConfigError('/limits', error);
   }
 }
@@ -160,6 +163,7 @@ function readSeed(given: unknown): InputSeedConfig | undefined {
       given,
     );
   } catch (error) {
+    handleThrown(error);
     return asConfigError('/inputSeed', error);
   }
 }

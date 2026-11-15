@@ -2,6 +2,7 @@ import { types } from 'node:util';
 import { ValidationError } from '../errors/ValidationError.js';
 import { CallbackError } from '../errors/CallbackError.js';
 import { callCaller } from '../engine/callerCopy.js';
+import { handleThrown } from '../utils/reflect.js';
 
 /**
  * Where the salt of the input digest comes from (Task 10 uses it): a `secret` of at least 32
@@ -75,6 +76,7 @@ export function checkDerivedSeed(seed: InputSeedConfig | undefined, requestId: s
     // handled. A failure is held as bounded text, never converted (AI2, AI3).
     derived = callCaller(seed.derive as (...args: never[]) => unknown, undefined, [requestId]);
   } catch (error) {
+    handleThrown(error);
     throw new CallbackError('inputSeed.derive', error);
   }
   // By the intrinsics: no `length` of the answer, and no trap of it, is ever run.

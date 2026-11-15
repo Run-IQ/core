@@ -6,6 +6,7 @@ import { clip } from '../utils/frozenCopy.js';
 import { NotPlain, isDateObject, isPlainPrototype, markerKind } from '../utils/plain.js';
 import { toReferenceDate } from '@run-iq/spec';
 import { CHARS_PER_NODE, hasLoneSurrogate, serializedLength } from '../utils/weight.js';
+import { handleThrown } from '../utils/reflect.js';
 
 /** The segment of a JSON pointer for `key`: `~` is `~0`, `/` is `~1`. */
 const escapeSegment = (key: string): string => key.replace(/~/g, '~0').replace(/\//g, '~1');
@@ -243,7 +244,8 @@ export class InputCopier {
               if (this.datesAsStrings) {
                 try {
                   copy = toReferenceDate(new Date(time));
-                } catch {
+                } catch (thrown) {
+                  handleThrown(thrown);
                   if (this.ruleMode) {
                     this.refusals.push(`${at()} is an invalid Date`);
                     copy = '<invalid Date>';
@@ -273,6 +275,7 @@ export class InputCopier {
           length = keys.length;
         }
       } catch (error) {
+        handleThrown(error);
         this.unreadable(at(), error);
         return;
       }
@@ -318,6 +321,7 @@ export class InputCopier {
             ? (frame.src as unknown[])[i]
             : (frame.src as Record<string, unknown>)[memberKey as string];
       } catch (error) {
+        handleThrown(error);
         this.unreadable(this.pointer(rootPointer, frame, memberKey), error);
         continue;
       }
@@ -360,7 +364,8 @@ function describeKind(prototype: unknown): string {
   try {
     const ctor: unknown = (prototype as { constructor?: unknown } | null)?.constructor;
     return typeof ctor === 'function' && ctor.name !== '' ? ctor.name : 'an object';
-  } catch {
+  } catch (thrown) {
+    handleThrown(thrown);
     return 'an object';
   }
 }

@@ -17,6 +17,7 @@ import {
   guarded,
 } from './pluginBoundary.js';
 import type { Budget, OwnedRules } from './pluginBoundary.js';
+import { handleThrown } from '../utils/reflect.js';
 
 /** What the engine takes from a `beforeEvaluate` result, read once and checked. */
 export interface BeforeEvaluateReading {
@@ -86,6 +87,7 @@ function readResult(
   try {
     records = readSkips(skippedIn ?? [], limits, budget, owned);
   } catch (error) {
+    handleThrown(error);
     // A refusal of the reader says what is wrong (and where): it is kept, with the plugin named.
     if (isErrorNamed(error, 'TypeError')) throw refuse(describeThrown(error));
     throw error;

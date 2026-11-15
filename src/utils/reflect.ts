@@ -42,6 +42,25 @@ export function thenOf(
   apply(PROMISE_THEN, promise, [onFulfilled, onRejected]);
 }
 
+/** The most layers of rejected promises `handleThrown` follows (the plugin side's bound too). */
+export const MAX_HANDLED_LAYERS = 64;
+
+/**
+ * Marks a value foreign code threw, or a promise rejected with, as handled when it is a plain
+ * native promise (the internal slot of a promise, the captured `Promise.prototype` as its prototype,
+ * no own key, not a Proxy): the captured `then` attaches a rejection handler that does the same to
+ * the reason, up to `MAX_HANDLED_LAYERS` layers. Nothing of the value is read but its slot, its
+ * prototype and its own keys, so no code of the caller or of a plugin runs. Anything else is left
+ * as it is: a subclass or a thenable is its maker's own. Called first in every catch that receives
+ * a value thrown by foreign code (MR2), so that no rejection reaches the host as an unhandled one.
+ */
+export function handleThrown(value: unknown, depth = 0): void {
+  if (depth >= MAX_HANDLED_LAYERS) return;
+  if (typeof value !== 'object' || value === null || isProxy(value) || !isPromise(value)) return;
+  if (getPrototypeOf(value) !== PROMISE_PROTOTYPE || ownKeys(value).length !== 0) return;
+  apply(PROMISE_THEN, value, [undefined, (reason: unknown) => handleThrown(reason, depth + 1)]);
+}
+
 /** What a walk of a prototype chain found for one key. */
 export type Found =
   | { readonly kind: 'absent' }

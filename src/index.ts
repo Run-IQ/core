@@ -20,6 +20,8 @@ export type {
   AfterEvaluateResult,
   ModelRegistryApi,
   DslRegistryApi,
+  ModelDescriptor,
+  DslDescriptor,
 } from './types/plugin.js';
 export type {
   CalculationModel,

@@ -25,6 +25,7 @@ import type { DSLEvaluator } from './types/dsl.js';
 import type { DslDescriptor, ModelDescriptor } from './types/plugin.js';
 import type { Rule } from './types/rule.js';
 import type { Reads } from './context/reads.js';
+import { handleThrown } from './utils/reflect.js';
 
 /**
  * The functions and classes the package exports, as callers use them. Each throws engine errors
@@ -87,6 +88,7 @@ function run<T>(cls: string, method: string, body: () => T): T {
   try {
     return body();
   } catch (error) {
+    handleThrown(error);
     throw asExportError(`${cls}.${method}`, error);
   }
 }
@@ -112,9 +114,11 @@ class ModelRegistry {
       inner(MODEL_REGISTRIES, this, 'ModelRegistry', 'describeAll').describeAll(),
     );
   }
-  get(name: string): CalculationModel<OutputValue> {
+  // B30: `get` and `getAll` hand out frozen descriptors, as the facade a plugin gets does: never a
+  // registered object, a function or a live `Map`.
+  get(name: string): ModelDescriptor {
     return run('ModelRegistry', 'get', () =>
-      inner(MODEL_REGISTRIES, this, 'ModelRegistry', 'get').get(
+      inner(MODEL_REGISTRIES, this, 'ModelRegistry', 'get').describe(
         named('ModelRegistry', 'get', name),
       ),
     );
@@ -126,9 +130,9 @@ class ModelRegistry {
       ),
     );
   }
-  getAll(): ReadonlyMap<string, CalculationModel<OutputValue>> {
+  getAll(): ReadonlyArray<ModelDescriptor> {
     return run('ModelRegistry', 'getAll', () =>
-      inner(MODEL_REGISTRIES, this, 'ModelRegistry', 'getAll').getAll(),
+      inner(MODEL_REGISTRIES, this, 'ModelRegistry', 'getAll').describeAll(),
     );
   }
 }
@@ -154,9 +158,9 @@ class DSLRegistry {
       inner(DSL_REGISTRIES, this, 'DSLRegistry', 'describeAll').describeAll(),
     );
   }
-  get(dsl: string): DSLEvaluator | undefined {
+  get(dsl: string): DslDescriptor | undefined {
     return run('DSLRegistry', 'get', () =>
-      inner(DSL_REGISTRIES, this, 'DSLRegistry', 'get').get(named('DSLRegistry', 'get', dsl)),
+      inner(DSL_REGISTRIES, this, 'DSLRegistry', 'get').describe(named('DSLRegistry', 'get', dsl)),
     );
   }
   has(dsl: string): boolean {
@@ -164,9 +168,9 @@ class DSLRegistry {
       inner(DSL_REGISTRIES, this, 'DSLRegistry', 'has').has(named('DSLRegistry', 'has', dsl)),
     );
   }
-  getAll(): ReadonlyMap<string, DSLEvaluator> {
+  getAll(): ReadonlyArray<DslDescriptor> {
     return run('DSLRegistry', 'getAll', () =>
-      inner(DSL_REGISTRIES, this, 'DSLRegistry', 'getAll').getAll(),
+      inner(DSL_REGISTRIES, this, 'DSLRegistry', 'getAll').describeAll(),
     );
   }
   versions(): Record<string, string> {

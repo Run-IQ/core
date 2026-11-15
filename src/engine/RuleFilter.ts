@@ -27,6 +27,7 @@ import { buildContext } from '../context/buildContext.js';
 import { readsOf } from '../context/reads.js';
 import { normalizeMeta } from '../input/normalizeMeta.js';
 import type { NormalizedMeta } from '../input/normalizeMeta.js';
+import { handleThrown } from '../utils/reflect.js';
 
 export interface FilterResult {
   readonly passed: readonly Rule[];
@@ -168,6 +169,7 @@ export class RuleFilter {
     try {
       active = isEffectiveAt(rule, now);
     } catch (error) {
+      handleThrown(error);
       // The rule's own fault (a bound spec refuses, a civil bound with an IANA zone): it is
       // skipped; the others go on.
       if (!isSpecError(error)) throw error;
@@ -209,6 +211,7 @@ export class RuleFilter {
         try {
           match = matchDimension(spec, actual, on, NO_REFERENTIALS);
         } catch (error) {
+          handleThrown(error);
           if (!isSpecError(error)) throw error;
           // An input value spec cannot read is the input's fault: the evaluation is rejected
           // with spec's error, unchanged. Anything else is the rule's (a spec or a referential
@@ -264,6 +267,7 @@ export class RuleFilter {
           return { reason: 'CONDITION_FALSE', detail: 'condition evaluated to false' };
         }
       } catch (error) {
+        handleThrown(error);
         // A verdict past a bound of one value is that rule's fault; every other bound is the
         // evaluation's (B68).
         if (isRaisedLimit(error) && !PER_VALUE_LIMITS.has(error.limit)) {

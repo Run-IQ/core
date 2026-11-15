@@ -13,6 +13,7 @@ import {
   isArray,
   isDate,
   isPromise,
+  handleThrown,
   isProxy,
   newDate,
   ownData,
@@ -64,9 +65,15 @@ function readRecord(
   path: string,
   known: readonly string[] | undefined,
   refuse: Refuse,
+  max: number,
+  tooMany: (() => Error) | undefined,
 ): Array<[string, unknown]> {
   const entries: Array<[string, unknown]> = [];
-  for (const key of ownKeys(value)) {
+  // The keys are counted before one descriptor is read (MR7): each one is at least one value of
+  // the copy, so a record wider than the room left is refused at once, its members never read.
+  const keys = ownKeys(value);
+  if (keys.length > max) throw tooMany ? tooMany() : refuse(path, `has more than ${max} keys`);
+  for (const key of keys) {
     // A symbol is described by `symbolText` (never its own `toString`, AL4).
     if (typeof key === 'symbol') {
       throw refuse(
@@ -123,9 +130,26 @@ function readList(
   return items;
 }
 
-/** What a refusal that was not the engine's own becomes: named, with the path, as bounded text. */
+/** The refusals the copier built with the `refuse` it was given: they pass through as they are. */
+const REFUSED = new WeakSet<object>();
+
+/** `refuse`, with each error it builds remembered as the copier's own refusal. */
+function remembered(refuse: Refuse): Refuse {
+  return (path, reason) => {
+    const error = refuse(path, reason);
+    REFUSED.add(error);
+    return error;
+  };
+}
+
+/**
+ * What a throw inside the copier becomes: an engine error or a refusal the copier built passes
+ * through unchanged; anything else is named, with the path, as bounded text.
+ */
 function named(error: unknown, path: string, refuse: Refuse): Error {
+  handleThrown(error);
   if (isEngineError(error)) return error as Error;
+  if (typeof error === 'object' && error !== null && REFUSED.has(error)) return error as Error;
   return refuse(path, `could not be read: ${describeFault(faultOf(error))}`);
 }
 
@@ -156,8 +180,9 @@ export function copyCallerValue(
   value: unknown,
   path: string,
   shape: CallerShape,
-  refuse: Refuse = defaultRefuse,
+  given: Refuse = defaultRefuse,
 ): Record<string, unknown> | unknown[] {
+  const refuse = remembered(given);
   try {
     if (typeof value !== 'object' || value === null) {
       throw refuse(path, shape.kind === 'list' ? 'must be a list' : 'must be an object');
@@ -172,9 +197,12 @@ export function copyCallerValue(
     if (isArray(value)) throw refuse(path, 'must be an object');
     if (!isPlainPrototype(prototype)) throw refuse(path, 'must be a plain object');
     const copy = Object.create(null) as Record<string, unknown>;
-    for (const [key, item] of readRecord(value, path, shape.known, refuse)) copy[key] = item;
+    for (const [key, item] of readRecord(value, path, shape.known, refuse, MAX_LIST, undefined)) {
+      copy[key] = item;
+    }
     return copy;
   } catch (error) {
+    handleThrown(error);
     throw named(error, path, refuse);
   }
 }
@@ -196,6 +224,11 @@ export interface DataOptions {
    * non-enumerable key, a hole, an extra list key, a cycle, a bound) is refused either way.
    */
   readonly notPlain?: 'refuse' | 'mark' | undefined;
+  /**
+   * In marking mode, a function or a symbol below the root is handed on as it is, never called nor
+   * read (the input, whose reader names it in spec's words); without it, it is marked (a rule).
+   */
+  readonly handOn?: boolean | undefined;
   /** In marking mode, the root itself is still refused when it is not plain (the input). */
   readonly refuseRoot?: boolean | undefined;
   /** In marking mode, a `Date` that is not plain is still refused with its path (the input, AL5). */
@@ -230,9 +263,10 @@ function kindOf(prototype: object | null): string {
 export function copyCallerData(
   value: unknown,
   path: string,
-  refuse: Refuse = defaultRefuse,
+  given: Refuse = defaultRefuse,
   options: DataOptions = {},
 ): unknown {
+  const refuse = remembered(given);
   const maxDepth = options.maxDepth ?? MAX_COPY_DEPTH;
   const maxNodes = options.maxNodes ?? MAX_COPY_NODES;
   const tooDeep = options.tooDeep ?? ((where: string) => refuse(where, 'is nested too deeply'));
@@ -248,10 +282,11 @@ export function copyCallerData(
     state.count += 1;
     if (state.count > maxNodes) throw tooLarge(where);
     if (typeof current === 'function' || typeof current === 'symbol') {
-      // Never called, never read: refused here, or handed on for the reader of the input or the
-      // rule to name with its pointer, in spec's words (a function is not JSON).
-      if (mark) return current;
-      throw refuse(where, `a ${typeof current} is not data`);
+      // Never called, never read. The input hands it on (`handOn`), for its reader to name with its
+      // pointer in spec's words (B5: a function is not JSON); a rule marks it, so that the rule is
+      // excluded with its pointer (B12); otherwise it is refused here.
+      if (mark && options.handOn === true && depth > 0) return current;
+      return notPlain(where, `a ${typeof current}`, `a ${typeof current} is not data`, depth);
     }
     if (typeof current !== 'object' || current === null) return current;
     if (depth > maxDepth) throw tooDeep(where);
@@ -283,7 +318,9 @@ export function copyCallerData(
       if (!isPlainPrototype(prototype)) {
         return notPlain(where, kindOf(prototype), 'must be a plain object', depth);
       }
-      const entries = readRecord(current, where, undefined, refuse);
+      const entries = readRecord(current, where, undefined, refuse, maxNodes - state.count, () =>
+        tooLarge(where),
+      );
       for (const entry of entries) entry[1] = walk(entry[1], child(where, entry[0]), depth + 1);
       // Defined, never assigned: an own `__proto__` key stays a member, and no setter runs.
       return Object.fromEntries(entries);
@@ -294,14 +331,13 @@ export function copyCallerData(
   try {
     return walk(value, path, 0);
   } catch (error) {
+    handleThrown(error);
     throw named(error, path, refuse);
   }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Answers of the caller's functions.
-
-const noop = (): void => undefined;
 
 /**
  * A native promise the engine may adopt: the internal slot of a promise, the captured
@@ -317,15 +353,6 @@ function isPlainPromise(value: unknown): value is object {
     getPrototypeOf(value) === PROMISE_PROTOTYPE &&
     ownKeys(value).length === 0
   );
-}
-
-/**
- * Marks a plain native promise as handled, through the captured `then`, so that its rejection never
- * reaches the host as an unhandled one. Anything else (a subclass, a promise with own keys, a
- * thenable) is never touched: a rejected promise the caller made of that kind is the caller's own.
- */
-function handled(value: unknown): void {
-  if (isPlainPromise(value)) thenOf(value, undefined, noop);
 }
 
 /** A short name of what a value is, for a refusal (never a conversion of it). */
@@ -353,6 +380,8 @@ export function callCaller(fn: Fn, thisArg: unknown, args: unknown[]): unknown {
     try {
       result = apply(fn, thisArg, args);
     } catch (error) {
+      // A rejected native promise thrown as it is: handled first, never left unhandled (MR2).
+      handleThrown(error);
       throw faultFrom(error);
     }
     if ((typeof result !== 'object' || result === null) && typeof result !== 'function') {
@@ -360,7 +389,7 @@ export function callCaller(fn: Fn, thisArg: unknown, args: unknown[]): unknown {
     }
     if (isProxy(result)) throw breach('returned a Proxy, which this callback may not return');
     if (isPromise(result)) {
-      handled(result);
+      handleThrown(result);
       throw breach('returned a promise, which the contract of this callback does not allow');
     }
     const then = findOnChain(result, 'then');
@@ -398,6 +427,8 @@ function callCallerAsync(
     try {
       result = apply(fn, thisArg, args);
     } catch (error) {
+      // A rejected native promise thrown as it is: handled first, never left unhandled (MR2).
+      handleThrown(error);
       reject(error);
       return;
     }
@@ -413,15 +444,17 @@ function callCallerAsync(
       );
       return;
     }
-    thenOf(result, undefined, noop);
+    // The rejection handler first (each layer of a rejected promise as the reason handled too),
+    // then the adoption, both through the captured `then`.
+    handleThrown(result);
     thenOf(
       result,
       (value) => {
-        handled(value);
+        handleThrown(value);
         resolve(Object.freeze({ value }));
       },
       (reason) => {
-        handled(reason);
+        handleThrown(reason);
         reject(reason);
       },
     );

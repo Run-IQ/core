@@ -18,6 +18,7 @@ import { clip } from '../utils/frozenCopy.js';
 import { clipFault, faultFrom, reading, refusal } from './pluginPort.js';
 import { ownRead, raised } from './trust.js';
 import { CHARS_PER_NODE, hasLoneSurrogate, serializedLength } from '../utils/weight.js';
+import { handleThrown } from '../utils/reflect.js';
 
 // The plugin trust boundary, in one place. The engine owns its state; a plugin is handed views of
 // it and never the objects the engine holds; what a plugin returns is read once, bounded, copied
@@ -369,6 +370,7 @@ function intact(rule: Rule): boolean {
   try {
     return verifyRuleChecksum(rule);
   } catch (error) {
+    handleThrown(error);
     if (!isSpecError(error)) throw error;
     return false;
   }
@@ -670,6 +672,7 @@ export function askValidateParams(
     // against the budget was counted when it was read.
     if (verdict.kind === 'invalid') crossing.budget.record(serializedLength(verdict.errors));
   } catch (error) {
+    handleThrown(error);
     if (isRaisedLimit(error)) {
       // A bound of one result is that rule's fault; the budget of the evaluation is the engine's.
       if (error.limit === 'maxHookLeaves')
@@ -707,7 +710,8 @@ function isPlainValid(raw: unknown): boolean {
     if (keys.length !== 1 || keys[0] !== 'valid') return false;
     const descriptor = Reflect.getOwnPropertyDescriptor(raw, 'valid');
     return descriptor !== undefined && descriptor.value === true && descriptor.enumerable === true;
-  } catch {
+  } catch (thrown) {
+    handleThrown(thrown);
     return false;
   }
 }

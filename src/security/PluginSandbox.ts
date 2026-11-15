@@ -2,6 +2,7 @@ import type { DSLEvaluator } from '../types/dsl.js';
 import { DSLEvaluationError } from '../errors/DSLEvaluationError.js';
 import { HookTimeoutError } from '../errors/HookTimeoutError.js';
 import type { PPEError } from '../errors/PPEError.js';
+import { handleThrown } from '../utils/reflect.js';
 
 export class PluginSandbox {
   constructor(
@@ -42,6 +43,7 @@ export class PluginSandbox {
     try {
       return { answer: evaluator.evaluate(expression, context) };
     } catch (error) {
+      handleThrown(error);
       throw new DSLEvaluationError(evaluator.dsl, error);
     }
   }

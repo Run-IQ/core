@@ -2,6 +2,7 @@ import { ValidationError } from './ValidationError.js';
 import { isEngineError } from './engineError.js';
 import { describeThrown } from '../utils/values.js';
 import { copyCallerData } from '../engine/callerCopy.js';
+import { handleThrown } from '../utils/reflect.js';
 
 /** A refusal of the copier, for an exported function: a `ValidationError` naming it. */
 const refuseArgument = (name: string) => (path: string, reason: string) =>
@@ -46,6 +47,7 @@ export function guard<F extends (...args: never[]) => unknown>(
         }
         return Reflect.apply(fn, this, given);
       } catch (error) {
+        handleThrown(error);
         throw asExportError(name, error);
       }
     },

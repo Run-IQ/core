@@ -4,6 +4,7 @@ import type { ProofInput } from '@run-iq/spec';
 import { isPlainPrototype } from '../utils/plain.js';
 import { ValidationError } from '../errors/ValidationError.js';
 import type { EvaluationInput } from '../types/input.js';
+import { handleThrown } from '../utils/reflect.js';
 
 /** The `meta` of the canonical input (`ProofInput`), which `validateProofInput` checks. */
 export type NormalizedMeta = ProofInput['meta'];
@@ -55,6 +56,7 @@ export function normalizeMeta(meta: EvaluationInput['meta']): NormalizedMeta {
     try {
       put(dates, name, toReferenceDate(value));
     } catch (error) {
+      handleThrown(error);
       reasons.push(dateReason(`meta.dates.${name}`, error));
     }
   }
@@ -67,6 +69,7 @@ export function normalizeMeta(meta: EvaluationInput['meta']): NormalizedMeta {
         dates['effective'] = effective;
       }
     } catch (error) {
+      handleThrown(error);
       reasons.push(dateReason('meta.effectiveDate', error));
     }
   }

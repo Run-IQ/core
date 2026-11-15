@@ -10,6 +10,7 @@ import { ValidationError } from '../errors/ValidationError.js';
 import { UnexpectedEngineError } from '../errors/UnexpectedEngineError.js';
 import { ruleLabel } from '../utils/values.js';
 import { ChecksumMismatchError } from '../errors/ChecksumMismatchError.js';
+import { handleThrown } from '../utils/reflect.js';
 
 export interface RuleValidationResult {
   readonly valid: readonly Rule[];
@@ -80,6 +81,7 @@ export class RuleValidator {
     try {
       intact = verifyRuleChecksum(rule);
     } catch (error) {
+      handleThrown(error);
       if (!isSpecError(error)) throw error;
       const detail = `Invalid rule ${String(rule.id)}@${String(rule.version)}: ${error.message}`;
       if (this.onChecksumMismatch === 'throw') {

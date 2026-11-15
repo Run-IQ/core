@@ -13,6 +13,7 @@ import { clip } from '../utils/frozenCopy.js';
 import { defaultCrossing, guarded, readBounded } from '../engine/pluginBoundary.js';
 import { callSync } from '../engine/pluginPort.js';
 import type { Crossing } from '../engine/pluginBoundary.js';
+import { handleThrown } from '../utils/reflect.js';
 
 /** Why a `listVariables` is not taken as it is (D-39, D-1). */
 export interface ReadsProblem {
@@ -129,6 +130,7 @@ function computeReads(
           // Cast justified: raw is an array (checked above); each item is read once, guarded.
           taken.push(guarded(() => (raw as unknown[])[index]));
         } catch (error) {
+          handleThrown(error);
           throw new Error(
             `listVariables of ${source}/${index} could not be read: ${describeThrown(error)}`,
             { cause: error },
@@ -148,6 +150,7 @@ function computeReads(
       items = [];
       for (let index = 0; index < answer.length; index += 1) items.push(answer[index]);
     } catch (error) {
+      handleThrown(error);
       // A bound of the engine is not a plugin that failed: it is named, and it ends the evaluation.
       if (isRaisedLimit(error)) throw attributeLimit(error, origin);
       problem('failed', source, `failed: ${describeThrown(error)}`);
@@ -158,7 +161,8 @@ function computeReads(
       try {
         if (typeof item !== 'string') throw new TypeError('not a string');
         segments = parsePointer(item);
-      } catch {
+      } catch (thrown) {
+        handleThrown(thrown);
         const shown = typeof item === 'string' ? item : describeValue(item);
         problem('non-pointer', source, `returned a non-pointer: ${shown}`);
         continue;

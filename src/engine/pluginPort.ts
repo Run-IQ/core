@@ -8,7 +8,7 @@ import { symbolText } from '../utils/symbolText.js';
 import { types } from 'node:util';
 import { raised } from './trust.js';
 import { clipText } from '../utils/weight.js';
-import { findOnChain, isProxy } from '../utils/reflect.js';
+import { findOnChain, handleThrown, isProxy } from '../utils/reflect.js';
 
 let readers = 0;
 let registrations = 0;
@@ -116,7 +116,8 @@ function property(
     return found.kind === 'data' && typeof found.value === 'string'
       ? clipped(found.value, max)
       : undefined;
-  } catch {
+  } catch (thrown) {
+    handleThrown(thrown);
     return undefined;
   }
 }
@@ -128,6 +129,9 @@ function property(
  * did not raise in this call included), a value thrown by plugin code is a plugin fault.
  */
 export function faultOf(thrown: unknown): PluginFault {
+  // Every thrown value the engine turns into text crosses here: a plain native promise is handled
+  // first, whichever catch it came through (MR2).
+  handleThrown(thrown);
   return reading((): PluginFault => {
     if (isPluginFault(thrown)) return FAULT_TEXT.get(thrown) as PluginFault;
     if (typeof thrown === 'string') return { name: 'Error', message: clipped(thrown, 1024) };
@@ -150,7 +154,8 @@ export function faultOf(thrown: unknown): PluginFault {
     try {
       // A symbol through the captured description getter: no `Symbol.prototype.toString` lookup.
       shown = typeof thrown === 'symbol' ? symbolText(thrown) : String(thrown);
-    } catch {
+    } catch (thrown) {
+      handleThrown(thrown);
       shown = '(unprintable)';
     }
     return { name: 'Error', message: clipped(shown, 1024) };
@@ -189,7 +194,6 @@ type Fn = (...args: never[]) => unknown;
 // The intrinsics the port adopts a promise with, captured when this module loads (before any
 // plugin): never the `then` or the `constructor` of the value itself.
 const promiseThen = Promise.prototype.then;
-const noop = (): void => undefined;
 
 /**
  * The `then` of a thenable that is not a native promise. A plugin's own Proxy is plugin code and is
@@ -226,20 +230,23 @@ export const MAX_THENABLE_LAYERS = 64;
 
 export function neutralize(value: unknown, depth = 0): void {
   reading(() => {
+    // Each layer the same way, to the stated bound: a rejected promise as the reason of a rejected
+    // promise is handled too (MR2).
+    const next = (inner: unknown): void => {
+      if (depth < MAX_THENABLE_LAYERS) neutralize(inner, depth + 1);
+    };
     try {
       if (types.isPromise(value)) {
-        Reflect.apply(promiseThen, value, [undefined, noop]);
+        Reflect.apply(promiseThen, value, [undefined, next]);
         return;
       }
       const then = thenOf(value);
-      if (then !== undefined) {
-        const next = (inner: unknown): void => {
-          if (depth < MAX_THENABLE_LAYERS) neutralize(inner, depth + 1);
-        };
-        Reflect.apply(then, value, [next, next]);
-      }
-    } catch {
-      // a thenable that throws is already a fault; a Proxy over a promise cannot be reached
+      if (then !== undefined) Reflect.apply(then, value, [next, next]);
+    } catch (thrown) {
+      handleThrown(thrown);
+      // A thenable whose `then` throws is already a fault; what it threw is handled the same way.
+      // A Proxy over a promise cannot be reached.
+      next(thrown);
     }
   });
 }
@@ -256,12 +263,17 @@ export function callSync(fn: Fn, thisArg: unknown, args: unknown[]): unknown {
     try {
       result = Reflect.apply(fn, thisArg, args);
     } catch (error) {
+      handleThrown(error);
+      // A rejected promise thrown as it is: handled first, every layer (MR2).
+      neutralize(error);
       throw faultFrom(error);
     }
     let promising: boolean;
     try {
       promising = types.isPromise(result) || thenOf(result) !== undefined;
     } catch (error) {
+      handleThrown(error);
+      neutralize(error);
       throw faultFrom(error);
     }
     if (promising) {
@@ -298,6 +310,7 @@ export function callAsync(fn: Fn, thisArg: unknown, args: unknown[]): Promise<{ 
       try {
         result = Reflect.apply(fn, thisArg, args);
       } catch (error) {
+        handleThrown(error);
         fail(error);
         return;
       }
@@ -313,6 +326,7 @@ export function callAsync(fn: Fn, thisArg: unknown, args: unknown[]): Promise<{ 
         }
         Reflect.apply(then, result, [done, fail]);
       } catch (error) {
+        handleThrown(error);
         fail(error);
       }
     });

@@ -31,6 +31,8 @@ import { checkDerivedSeed } from '../input/inputSeed.js';
 import type { InputSeedConfig } from '../input/inputSeed.js';
 import { readEngineConfig } from './engineConfig.js';
 import { copyCallerData, copyCallerValue } from './callerCopy.js';
+import { markerKind } from '../utils/plain.js';
+import { handleThrown, isDate } from '../utils/reflect.js';
 import type { Refuse } from './callerCopy.js';
 import { isEngineErrorNamed } from '../errors/engineError.js';
 import { EngineConfigError } from '../errors/EngineConfigError.js';
@@ -181,6 +183,7 @@ export class PPEEngine {
         try {
           this.#dslRegistry.register(dsl as DSLEvaluator);
         } catch (error) {
+          handleThrown(error);
           // A DSL that cannot be registered (a duplicate name, a member that is not a function) is a
           // configuration fault, named by where it stands.
           throw new EngineConfigError(`/dsls/${slot}`, describeFault(faultOf(error)));
@@ -223,6 +226,7 @@ export class PPEEngine {
             try {
               handle = this.#pluginRegistry.register(plugin as PPEPlugin);
             } catch (error) {
+              handleThrown(error);
               throw new EngineConfigError(`/plugins/${slot}`, describeFault(faultOf(error)));
             }
             handles.push(handle);
@@ -230,6 +234,7 @@ export class PPEEngine {
               // `onInit` is synchronous: a promise it returns is a fault, and its rejection is handled.
               callSync(handle.onInit, plugin as PPEPlugin, [context]);
             } catch (error) {
+              handleThrown(error);
               // A throw of plugin code reaches the caller as the engine's own error, holding its text.
               throw new PluginHookError(handle.name, 'onInit', error);
             }
@@ -241,6 +246,7 @@ export class PPEEngine {
       this.#plugins = handles;
       ENGINES.add(this);
     } catch (error) {
+      handleThrown(error);
       throw UnexpectedEngineError.wrap(error);
     }
   }
@@ -308,6 +314,7 @@ export class PPEEngine {
       }
       return await running;
     } catch (error) {
+      handleThrown(error);
       if (signal.aborted) throw error;
       // What the plugins are told is not writable: one plugin cannot rewrite the attribution (the
       // `plugin`, the `message`) of a failure that the caller then receives. Nor is the input: it
@@ -324,6 +331,7 @@ export class PPEEngine {
           // `onError` is synchronous: a promise it returns is a fault, and its rejection handled.
           callSync(plugin.onError, plugin.source, [told, shown]);
         } catch (thrown) {
+          handleThrown(thrown);
           // A failing `onError` is never dropped, and never replaces the original error: the
           // caller receives that one, unchanged, with every failure of an `onError` attached to its
           // `onErrorFailures` list, in plugin order, each a `PluginHookError` with `hook: 'onError'`
@@ -371,6 +379,7 @@ export class PPEEngine {
       });
       return copies;
     } catch (error) {
+      handleThrown(error);
       if (isEngineErrorNamed(error, 'ValidationError')) throw error;
       if (isRaisedLimit(error)) throw error;
       throw new ValidationError('Invalid rules', [describeThrown(error)]);
@@ -546,6 +555,7 @@ export class PPEEngine {
         }
         outcome = ledger.apply(plugin.name, read, ruleValidator);
       } catch (error) {
+        handleThrown(error);
         // Fail closed: a decision computed without what a plugin was to prepare is not returned.
         signal.throwIfAborted();
         throw new PluginHookError(plugin.name, 'beforeEvaluate', error);
@@ -655,6 +665,7 @@ export class PPEEngine {
         // name. The result is not copied.
         result = acceptAfterEvaluate(plugin.name, before, returned, this.#limits, budget).result;
       } catch (error) {
+        handleThrown(error);
         signal.throwIfAborted();
         throw new PluginHookError(plugin.name, 'afterEvaluate', error);
       }
@@ -722,6 +733,7 @@ function copyCallerInput(input: unknown, limits: EngineLimits): unknown {
     tooDeep: () => raiseLimit('maxInputDepth', limits.maxInputDepth, limits.maxInputDepth + 1),
     tooLarge: () => raiseLimit('maxInputLeaves', limits.maxInputLeaves, limits.maxInputLeaves + 1),
     notPlain: 'mark',
+    handOn: true,
     refuseRoot: true,
     refuseDates: true,
   });
@@ -749,15 +761,33 @@ function copyCallerRuleItems(items: readonly unknown[], limits: EngineLimits): u
     if (total > limits.maxRuleSetNodes) {
       throw raiseLimit('maxRuleSetNodes', limits.maxRuleSetNodes, total);
     }
+    // A rule is a plain object: anything else in the list (a primitive, `null`, a function, a
+    // symbol, a list, a `Date`, a class instance, a Proxy) breaks the list itself, and the call is
+    // refused with its pointer (B12), never read as a rule.
+    const kind = notARule(copy);
+    if (kind !== undefined) throw refuseRules(`rules/${index}`, `is not a plain object: ${kind}`);
     return copy;
   });
+}
+
+/** What the copy of a rule is when it is not a plain object (its kind), or `undefined`. */
+function notARule(copy: unknown): string | undefined {
+  if (copy === null) return 'null';
+  if (copy === undefined) return 'undefined';
+  if (typeof copy !== 'object') return `a ${typeof copy}`;
+  const marked = markerKind(copy);
+  if (marked !== undefined) return marked;
+  if (Array.isArray(copy)) return 'a list';
+  if (isDate(copy)) return 'a Date';
+  return undefined;
 }
 
 /** True when two canonical metas have the same canonical form (a value without one differs). */
 function sameCanonical(a: unknown, b: unknown): boolean {
   try {
     return canonicalize(a) === canonicalize(b);
-  } catch {
+  } catch (thrown) {
+    handleThrown(thrown);
     return false;
   }
 }

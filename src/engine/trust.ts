@@ -1,3 +1,4 @@
+import { handleThrown } from '../utils/reflect.js';
 // There is no trust set. An error is never the engine's own because it was recorded somewhere, or
 // because of its class: whatever comes out of a plugin frame is a fault of the plugin, whoever
 // caused the engine to raise it (an engine function the plugin called included).
@@ -28,6 +29,7 @@ export function ownRead<T>(fn: () => T, foreign: (thrown: unknown) => never): T 
   try {
     return fn();
   } catch (thrown) {
+    handleThrown(thrown);
     active = outer;
     if (typeof thrown === 'object' && thrown !== null && mine.has(thrown)) {
       outer?.add(thrown);

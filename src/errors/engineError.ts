@@ -1,3 +1,4 @@
+import { handleThrown } from '../utils/reflect.js';
 /**
  * Which error classes the engine itself defines. A plugin can subclass `PPEError`, so a prototype
  * is the engine's only if its class was marked where the class is defined. The set is private to
@@ -55,7 +56,8 @@ function fixStack(error: object): void {
       Reflect.set(Error, 'prepareStackTrace', undefined);
     }
     stack = (error as { stack?: unknown }).stack;
-  } catch {
+  } catch (thrown) {
+    handleThrown(thrown);
     stack = undefined;
   } finally {
     if (saved !== undefined) {

@@ -7,7 +7,7 @@ export class SnapshotFailureError extends PPEError {
   constructor(original: unknown, operation: 'save' | 'exists') {
     operation = oneOf('SnapshotFailureError', 1, operation, ['save', 'exists'] as const);
     super(
-      operation === 'save' ? 'Snapshot save failed in strict mode' : 'Snapshot exists check failed',
+      operation === 'save' ? 'Snapshot save failed' : 'Snapshot exists check failed',
       'SNAPSHOT_FAILURE',
     );
     this.name = 'SnapshotFailureError';

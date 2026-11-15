@@ -1,3 +1,4 @@
+import { handleThrown } from '../utils/reflect.js';
 import { DEFAULT_OUTPUT, DEFAULT_OUTPUT_DECLARATION } from '@run-iq/spec';
 import type { JsonValue, OutputDeclaration } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
@@ -211,6 +212,7 @@ export class ExecutionPipeline {
             views.trapped(rule.params),
           );
         } catch (error) {
+          handleThrown(error);
           if (views.wrote === undefined) throw UnexpectedEngineError.foreign(error);
           skipped.push({ rule, reason: 'MODEL_ERROR', detail: views.wrote });
           continue;
@@ -231,6 +233,7 @@ export class ExecutionPipeline {
             budget: this.budget,
           });
         } catch (error) {
+          handleThrown(error);
           // The budget of the evaluation is the engine's bound, not that rule's fault.
           if (isRaisedLimit(error) && error.limit === 'maxHookLeaves') {
             throw attributeLimit(error, `model:${rule.model}`);

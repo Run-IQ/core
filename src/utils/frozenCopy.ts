@@ -1,7 +1,7 @@
 import { types } from 'node:util';
 import { isEngineErrorPrototype } from '../errors/engineError.js';
 import { clipText } from './weight.js';
-import { chainReaches, findOnChain, isProxy, ownData } from './reflect.js';
+import { chainReaches, findOnChain, handleThrown, isProxy, ownData } from './reflect.js';
 
 /** Nodes of one copy; past it the rest is a marker. */
 const MAX_NODES = 1000;
@@ -70,7 +70,8 @@ function describe(value: object): string {
     const given = typeof ctor === 'function' ? ownData(ctor, 'name') : undefined;
     const name = typeof given === 'string' && given !== '' ? given : 'Object';
     return clip(`[object ${name}]`);
-  } catch {
+  } catch (thrown) {
+    handleThrown(thrown);
     return '[unreadable]';
   }
 }
@@ -82,7 +83,8 @@ function copy(value: unknown, depth: number, state: State): unknown {
     try {
       const given: unknown = ownData(value, 'name');
       if (typeof given === 'string') name = given;
-    } catch {
+    } catch (thrown) {
+      handleThrown(thrown);
       // an unreadable name
     }
     return clip(`[Function: ${name}]`);
@@ -143,7 +145,8 @@ function copy(value: unknown, depth: number, state: State): unknown {
                   ? (value as unknown as Record<string, unknown>)[key]
                   : undefined;
           }
-        } catch {
+        } catch (thrown) {
+          handleThrown(thrown);
           item = '[unreadable]';
         }
         if (typeof item === 'string') define(key, clip(item), false);
@@ -161,7 +164,8 @@ function copy(value: unknown, depth: number, state: State): unknown {
       define(key, copy(descriptor.value, depth + 1, state), descriptor.enumerable === true);
     }
     return Object.freeze(out);
-  } catch {
+  } catch (thrown) {
+    handleThrown(thrown);
     return '[unreadable]';
   }
 }

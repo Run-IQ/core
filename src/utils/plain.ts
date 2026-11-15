@@ -8,6 +8,7 @@
 
 import {
   ARRAY_PROTOTYPE,
+  handleThrown,
   OBJECT_PROTOTYPE,
   getOwnPropertyDescriptor,
   getPrototypeOf,
@@ -54,7 +55,8 @@ export function isDateObject(value: object): boolean {
   try {
     timeOf(value);
     return true;
-  } catch {
+  } catch (thrown) {
+    handleThrown(thrown);
     return false;
   }
 }
