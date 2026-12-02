@@ -126,7 +126,7 @@ export interface PluginSkip {
 
 export interface EvaluationResult {
   readonly requestId: string;
-  /** The default output `value`, i.e. `outputs.value.value` (0 when no rule feeds it). */
+  /** The default output `value`, i.e. `outputs.value.value`; it is `undefined` when that output is undetermined. */
   readonly value: unknown;
   /** Every output of the decision, by name. */
   readonly outputs: Readonly<Record<string, DecisionOutput>>;
@@ -148,10 +148,10 @@ export interface EvaluationResult {
   /** What went wrong without stopping the evaluation (hook errors...). */
   readonly diagnostics: readonly Diagnostic[];
   /**
-   * The JSON pointers (sorted by `comparePointers`) read by the conditions but absent from the
-   * evaluation context: facts of `data`, `/$dates/...` and `/$dimensions/...`. The reads of a
-   * model are not included yet, nor those of a rule whose `listVariables` does not conform
-   * (its diagnostic says so; 9M1 adds the `provisional` status for such a rule).
+   * The sorted, unique union of absent declared condition reads and the `missing` pointers of
+   * pending `UNDETERMINED` rules, including model reads. Unavailable variables and invalid
+   * pointers are not included. A rule whose `listVariables` does not conform is listed in
+   * `readsUndeclared`, with its diagnostic; its 9O provisional cap is not part of 9M1.
    */
   readonly missingFacts: readonly string[];
   /** The `state` each plugin returned from `beforeEvaluate`, by plugin name. */

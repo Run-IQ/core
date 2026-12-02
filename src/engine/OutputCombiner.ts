@@ -168,9 +168,9 @@ export const OutputCombiner = {
    * - `sum`, `max`, `min` compare and add in `Decimal` for a `number` or a `decimal`; `max` and
    *   `min` compare an `enum` by rank, a `date` or a `dateTime` in time (`compareOutputValues`
    *   of `@run-iq/spec`), keeping the first of equal values. A `decimal` sum is exact. A
-   *   `number` sum keeps 20 significant digits (`0.1 + 0.2` is `0.3`), and one that is not a
-   *   finite number (overflow) throws `OutputNotFiniteError`: no decision is returned with a
-   *   partial amount;
+   *   `number` sum is exact through spec's `sumNumbers` (`0.1 + 0.2` is `0.3`), and one that is
+   *   not a finite number (overflow) throws `OutputNotFiniteError`: no decision is returned with
+   *   a partial amount;
    * - `count` is the number of contributions that are `true` (each one is a boolean, a
    *   `number` output; a rounding is refused on it);
    * - `all` and `any` are the logical AND and OR;

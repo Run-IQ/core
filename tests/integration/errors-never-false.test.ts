@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { ERROR_CAUSES, EXCEPTION_MODEL } from '@run-iq/spec';
+import { ERROR_CAUSES } from '@run-iq/spec';
 import { PPEEngine } from '../../src/engine/PPEEngine.js';
 import type { PPEEngineConfig } from '../../src/engine/PPEEngine.js';
 import type { DSLEvaluator } from '../../src/types/dsl.js';
@@ -15,16 +15,17 @@ import { makeRule, makeInput, StubModel } from '../helpers.js';
 const SECRET = 'Zx9-secret-value';
 
 type Out = {
-  pendingRules: Array<{
+  pendingRules: ReadonlyArray<{
     rule: { id: string };
     reason: string;
     detail: string;
     proofDetail: string;
   }>;
-  skippedRules: Array<{ rule: { id: string } }>;
-  appliedRules: Array<{ id: string }>;
+  skippedRules: ReadonlyArray<{ rule: { id: string } }>;
+  appliedRules: ReadonlyArray<{ id: string }>;
   outputs: Record<string, Record<string, unknown>>;
   value: number | undefined;
+  missingFacts: readonly string[];
 };
 
 /** The causes this task produces, each with the cases that show it. */
@@ -40,13 +41,18 @@ const PRODUCED = [
 ];
 /** The causes spec lists that nothing produces yet, with the task that will. */
 const LATER: Record<string, string> = {
-  NOT_A_COLLECTION: '9N',
-  TEMPORAL_OVERLAP: '9N',
-  INVALID_ORDER_VALUE: '9N',
-  INVALID_GROUP_VALUE: '9N',
-  TZDATA_UNKNOWN: '12A',
-  FUEL_EXHAUSTED: '12A',
+  NOT_A_COLLECTION: '9R1',
+  INVALID_ORDER_VALUE: '9R2',
+  TEMPORAL_OVERLAP: '9S1',
+  INVALID_GROUP_VALUE: '9S3',
+  TZDATA_UNKNOWN: '9P',
+  FUEL_EXHAUSTED: 'phase 3',
 };
+
+/** R50 rows whose merged 9M1 code contradicts a later section 8 ruling. */
+const BLOCKED_R50 = [
+  'short-circuit without a declaration: section 8 ruling 13 requires UNDECLARED_OUTPUT, while the merged code still returns OUTPUT_MISMATCH',
+] as const;
 
 const declaring = <T extends object>(model: T): T =>
   Object.assign(model, { listVariables: () => [] as string[] });
@@ -242,24 +248,6 @@ const CASES: Case[] = [
         }) as unknown as CalculationModel,
       ]).evaluate([makeRule({ id: 'R1', model: 'm' })], inputOf(secret)),
   },
-  {
-    cause: 'OUTPUT_MISMATCH',
-    name: 'a short-circuit that nothing declares',
-    fed: null,
-    run: (secret) =>
-      build([stub()]).evaluate(
-        [
-          makeRule({
-            id: 'R1',
-            model: EXCEPTION_MODEL,
-            priority: 2000,
-            exceptions: [{ kind: 'shortCircuit', output: 'w', value: secret ? SECRET : 1 }],
-          } as never),
-          makeRule({ id: 'R2', model: 'm' }),
-        ],
-        inputOf(secret),
-      ),
-  },
 ];
 
 afterEach(() => {
@@ -302,13 +290,27 @@ describe('MC2: every cause of ERROR_CAUSES is produced here or listed with its t
   });
 });
 
+describe('R50 blocked rows are explicit', () => {
+  it('records the row contradicted by a later section 8 ruling', () => {
+    expect(BLOCKED_R50).toEqual([
+      'short-circuit without a declaration: section 8 ruling 13 requires UNDECLARED_OUTPUT, while the merged code still returns OUTPUT_MISMATCH',
+    ]);
+  });
+});
+
 describe('MC5: no input value in a proof text', () => {
   it('the whole matrix, run on inputs that hold the distinctive value everywhere', async () => {
     const texts: string[] = [];
+    let rawDetail = '';
     for (const c of CASES) {
       vi.useRealTimers();
       const result = (await c.run(true)) as Out;
-      for (const entry of result.pendingRules) texts.push(entry.proofDetail);
+      for (const entry of result.pendingRules) {
+        texts.push(entry.proofDetail);
+        if (c.cause === 'DSL_ERROR' && c.name === 'a DSL that throws') {
+          rawDetail = entry.detail;
+        }
+      }
       // the skips the engine writes carry no input value either
       for (const skip of result.skippedRules as unknown as Array<{ proofDetail?: string }>) {
         if (skip.proofDetail !== undefined) texts.push(skip.proofDetail);
@@ -316,7 +318,35 @@ describe('MC5: no input value in a proof text', () => {
     }
     expect(texts.length).toBeGreaterThanOrEqual(CASES.length);
     const all = JSON.stringify(texts);
+    expect(rawDetail).toContain(SECRET);
     expect(all).not.toContain(SECRET);
     expect(all).not.toContain('Zx9');
+  });
+});
+
+describe('R35 and R46: evaluation faults and missing facts stay distinct', () => {
+  it('fails the whole evaluation when a model throws its own error', async () => {
+    await expect(
+      build([
+        declaring({
+          name: 'm',
+          version: '1.0.0',
+          validateParams: () => ({ valid: true }),
+          calculate: () => {
+            throw new Error('model own throw');
+          },
+        }) as CalculationModel,
+      ]).evaluate([makeRule({ id: 'R1', model: 'm' })], inputOf(false)),
+    ).rejects.toThrow('model own throw');
+  });
+
+  it('does not report an unavailable variable as a missing fact', async () => {
+    const result = (await build([stub()], [dsl('d', () => true, ['/$foo'])]).evaluate(
+      [makeRule({ id: 'R1', model: 'm', condition: cond('d') })],
+      inputOf(false),
+    )) as unknown as Out;
+
+    expect(result.pendingRules[0]).toMatchObject({ reason: 'ERROR', missing: [] });
+    expect(result.missingFacts).toEqual([]);
   });
 });

@@ -59,20 +59,22 @@ export interface DSLEvaluator {
 
   /**
    * The three-valued form of `evaluate`, for a DSL registered with `capabilities.threeValued:
-   * true` (the registration checks that it is a function). Synchronous, like `evaluate`: a thenable
-   * is a breach. It answers `{ value: true | false | 'unknown' }`; the engine reads `value`
-   * strictly, never by truthiness.
+   * true` (registration requires this function, and the engine always calls it for that DSL).
+   * Synchronous, like `evaluate`: a thenable is a breach and a call past `timeout.dsl` is a
+   * pending `TIMEOUT`. It answers `{ value: true | false | 'unknown' }`; the engine reads
+   * `value` strictly, never by truthiness. A malformed answer or a refused write is a pending
+   * `DSL_ERROR`.
    */
   evaluateTruth?(expression: unknown, context: Record<string, unknown>): TruthResult;
 
   /**
    * The JSON pointers, into the evaluation context, of the facts the expression reads
    * (`/revenue/total`, `/$outputs/risk`, `/$dates/effective`, `/$dimensions/country`; D-1). The
-   * engine reports in `EvaluationResult.missingFacts` the pointers of the conditions that are
-   * absent from the context: facts of `data`, `/$dates/...` and `/$dimensions/...` (the other
-   * engine variables are not built yet), and not yet what a model's `listVariables` names. A DSL that
-   * returns anything else (a dotted path, a throw) has its rule's reads treated as unknown
-   * (`readsOf`, D-39); a DSL without it declares nothing.
+   * engine reports in `EvaluationResult.missingFacts` the sorted, unique union of absent declared
+   * condition reads and the `missing` pointers of pending `UNDETERMINED` model results. Facts of
+   * `data`, `/$dates/...` and `/$dimensions/...` can be absent; unavailable engine variables and
+   * invalid pointers are not reported. A DSL that returns anything else (a dotted path, a throw)
+   * has its rule's reads treated as unknown (`readsOf`, D-39); a DSL without it declares nothing.
    */
   listVariables?(expression: unknown): JsonPointer[];
 

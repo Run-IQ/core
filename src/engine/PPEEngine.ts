@@ -87,6 +87,9 @@ export interface PPEEngineConfig {
       }
     | undefined;
   readonly onConflict?: 'throw' | 'first' | undefined;
+  /** Defaults to `throw`: integrity failures reject `evaluate` with `ValidationError`. `skip` makes
+   * checksum and malformed-rule failures pending `ERROR`; faults found after integrity stay pending
+   * in both modes. */
   readonly onChecksumMismatch?: 'throw' | 'skip' | undefined;
   readonly dryRun?: boolean | undefined;
   readonly onSnapshotError?: ((error: unknown) => void) | undefined;

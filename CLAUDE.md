@@ -57,7 +57,19 @@ Decisions of 2 November 2026 that apply to core. Items marked "from <task>" are 
 - `afterEvaluate` cannot change the decision (`value`, `outputs`, applied, skipped or pending rules, `breakdown`, `trace`). It may only set its own `pluginState` entry and `meta`.
 - Unknown `meta` keys and unknown `evaluate` options are refused by name, whatever their value.
 - Input values that are not portable JSON (`NaN`, `Infinity`, a `Date`, `undefined`, a function, a symbol, a `BigInt`, an object that is not plain) are refused with their pointer before any hook runs.
-- From 9M1: the default of `onChecksumMismatch` is `throw`. A rule whose `listVariables` fails is `provisional` instead of being evaluated with unknown reads.
+- From 9M1: the default of `onChecksumMismatch` is `throw` and is in effect. A rule whose `listVariables` fails is evaluated with unknown reads; the `provisional` cap waits for 9O.
+
+Binding 9M1 rulings from section 8:
+
+- A model's own throw fails the evaluation. A DSL throw remains a pending rule error.
+- The pipeline deadline is checked after every plugin call returns. `timeout.dsl` measures only `evaluate` and `evaluateTruth`.
+- Reads of `$outputs`, `$bounds` and `$selected` have no value before their later tasks. `missingFacts` includes model-reported missing pointers from pending `UNDETERMINED` rules, sorted and deduplicated.
+- Refused params are carried through the condition and become a pending error only when the condition holds.
+- Integrity failures throw in `throw` mode and are pending in `skip` mode. A bad output name is refused before checksum validation.
+- A short-circuit without a known output declaration is evaluated in full and becomes pending `UNDECLARED_OUTPUT` where a declaration is required.
+- The interim pending carrier and pending dominant guard is one level until 9M2.
+- A three-valued DSL always uses `evaluateTruth`. DSL capabilities accept only `exactDecimals`, `threeValued` and `limits`.
+- After substitution, the model's `listVariables` is called with final params. `DSLTimeoutError` and `CONDITION_TIMEOUT` are removed. `ModelNotFoundError` fails the evaluation.
 - From Task 10: a store failure fails the evaluation.
 - From 9M2: only rules in force have an effect, so the exceptions of a beaten carrier do not apply.
 - Tags absent means no tag filter (D-38, tested in 9Q).
