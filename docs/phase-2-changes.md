@@ -57,3 +57,13 @@ strings and write-trapping views, never a `Date` object.
   status is 9M1's. `FiscalPlugin.beforeEvaluate` meta-rules depend on it.
 - The seven inert limits (`maxInstances`, `maxCollectionLength`, `maxStrata`, `maxSegments`,
   `maxRecursionDepth`, `maxReferentialNodes`, `maxGroupDepth`) are enforced by their own tasks.
+
+## 9M1, sub-PR 2: validation and condition faults are pending
+
+A fault of one rule makes that rule pending, never excluded and never false, and the output it feeds is undetermined (`status: 'undetermined'`, no `value`, `result.value === undefined` when the output is `value`).
+
+- `onChecksumMismatch` defaults to `throw`: a given rule whose checksum differs, or that is malformed, rejects `evaluate` with `ValidationError` (the slot and the label in its reasons) before any hook. With `skip`, the rule is pending `ERROR` (`CHECKSUM_MISMATCH`, `INVALID_RULE`). A rule fault found after integrity (a window or a dimension spec refuses) is pending `INVALID_RULE` in both modes. An unreadable `output` is refused in both modes.
+- A condition is pending `ERROR` when its DSL is not registered (`DSL_NOT_FOUND`), throws, returns a promise, writes into its input, returns a verdict past a bound or an unreadable one, or returns anything but `true` or `false` (`DSL_ERROR`, no truthiness), or takes longer than `timeout.dsl` by `performance.now()` (`TIMEOUT`). `proofDetail` never holds the DSL's text.
+- Reads are asked once per rule that reaches the condition stage, for the DSL and for the model. A two-valued DSL is never called for a condition that reads an absent declared fact: the rule is pending `UNDETERMINED` with the absent reads. A three-valued DSL is called through `evaluateTruth`. A read of an engine variable that is not available (`/$params`, `/$item`, `/$foo`) or of a `-` index is pending `INVALID_RULE`. `$outputs`, `$bounds` and `$selected` members are absent until 9N and 9O.
+- `readsUndeclared` lists the rules whose reads are unknown (no `listVariables`, a failing one, or a model without one). In 9M1 their outputs stay determined (stated gap).
+- Still exclusions until sub-PR 3: params refused by a model (R18), and the execution stage faults (R33 to R39). The source check names those files.
