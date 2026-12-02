@@ -16,7 +16,7 @@ import type { PPEPlugin } from '../../src/types/plugin.js';
 import type { CalculationModel } from '../../src/types/model.js';
 import type { DSLEvaluator } from '../../src/types/dsl.js';
 import type { Rule } from '../../src/types/rule.js';
-import { DSLTimeoutError } from '../../src/errors/DSLTimeoutError.js';
+import { PipelineTimeoutError } from '../../src/errors/PipelineTimeoutError.js';
 import { FrozenViewWriteError } from '../../src/errors/FrozenViewWriteError.js';
 import { makeRule, makeInput } from '../helpers.js';
 
@@ -40,7 +40,7 @@ const forgeries: [string, () => Error][] = [
   ],
   ['EngineLimitError (the budget)', () => new EngineLimitError('maxHookLeaves', 1, 2)],
   ['EngineLimitError (another limit)', () => new EngineLimitError('maxRules', 1, 2)],
-  ['DSLTimeoutError', () => new DSLTimeoutError('forged', 1)],
+  ['PipelineTimeoutError', () => new PipelineTimeoutError(1)],
   ['PluginHookError', () => new PluginHookError('forged', 'beforeEvaluate', new Error('forged'))],
   ['FrozenViewWriteError', () => new FrozenViewWriteError('forged')],
   ['UnexpectedEngineError', () => new UnexpectedEngineError(new Error('forged'))],

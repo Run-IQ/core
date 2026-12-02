@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { PluginSandbox } from '../../src/security/PluginSandbox.js';
-import { DSLTimeoutError } from '../../src/errors/DSLTimeoutError.js';
+import { PipelineTimeoutError } from '../../src/errors/PipelineTimeoutError.js';
 import { HookTimeoutError } from '../../src/errors/HookTimeoutError.js';
 import { DSLEvaluationError } from '../../src/errors/DSLEvaluationError.js';
 import { StubDSL } from '../helpers.js';
@@ -72,13 +72,13 @@ describe('PluginSandbox', () => {
     expect(answer).toBeInstanceOf(Promise);
   });
 
-  it('treats a DSLTimeoutError a DSL threw as a failure of the DSL, not a timeout', async () => {
+  it('treats a timeout error a DSL threw as a failure of the DSL, not a timeout', async () => {
     const sandbox = new PluginSandbox(500, 50);
     const forging: DSLEvaluator = {
       dsl: 'forging',
       version: '1.0.0',
       evaluate: () => {
-        throw new DSLTimeoutError('forging', 1);
+        throw new PipelineTimeoutError(1);
       },
     };
     await expect(sandbox.runDSL(forging, {}, {})).rejects.toThrow(DSLEvaluationError);

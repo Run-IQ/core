@@ -336,7 +336,6 @@ const DECLARED: Declarations = {
   ),
   ...errorClass('DSLEvaluationError', [at('DSLEvaluationError', 0), cause], ['d', new Error('x')]),
   ...errorClass('DSLNotFoundError', [at('DSLNotFoundError', 0)], ['d']),
-  ...errorClass('DSLTimeoutError', [at('DSLTimeoutError', 0), at('DSLTimeoutError', 1)], ['d', 1]),
   ...errorClass('DuplicateRequestError', [at('DuplicateRequestError', 0)], ['r']),
   ...errorClass(
     'EngineLimitError',
