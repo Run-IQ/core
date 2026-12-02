@@ -13,6 +13,8 @@ describe('SnapshotSerializer', () => {
     appliedRules: [],
     outputs: {},
     skippedRules: [],
+    pendingRules: [],
+    readsUndeclared: [],
     diagnostics: [],
     missingFacts: [],
     pluginState: {},

@@ -1,5 +1,6 @@
 import type { JsonPointer } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
+import { serializedLength } from '../utils/weight.js';
 
 /**
  * What a rule is at the end of an evaluation (9M1, R1): applied (its computation or short-circuit
@@ -30,4 +31,23 @@ export interface PendingRule {
   readonly detail: string;
   readonly proofDetail: string;
   readonly missing: readonly JsonPointer[];
+}
+
+/**
+ * The exact serialized length of the engine's own text of the outcomes (R47): the `proofDetail` of
+ * every skip and of every pending rule, and the pointers a pending rule lacks. A lower bound of the
+ * record, known before anything is cloned. (The raw `detail` of a rule that plugin code produced
+ * is weighed against the joint budget where it is made.)
+ */
+export function charsOfOutcomes(
+  skipped: ReadonlyArray<{ readonly proofDetail: string }>,
+  pending: ReadonlyArray<PendingRule>,
+): number {
+  let chars = 0;
+  for (const skip of skipped) chars += serializedLength(skip.proofDetail);
+  for (const rule of pending) {
+    chars += serializedLength(rule.proofDetail);
+    for (const pointer of rule.missing) chars += serializedLength(pointer);
+  }
+  return chars;
 }

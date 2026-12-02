@@ -20,6 +20,8 @@ const dummySnapshot: Snapshot = {
     appliedRules: [],
     outputs: {},
     skippedRules: [],
+    pendingRules: [],
+    readsUndeclared: [],
     diagnostics: [],
     missingFacts: [],
     pluginState: {},

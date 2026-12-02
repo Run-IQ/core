@@ -271,11 +271,7 @@ describe('DecisionStore and FactEncoder', () => {
 
 describe('the transitional aliases are exactly the Omit of spec and result types', () => {
   it('UnsealedResult is EvaluationResult without proof and fromStore (Task 10 deletes it)', () => {
-    // The two lists of 9M1 are optional here until the engine fills them (hand-back of PPEEngine.ts).
-    expectTypeOf<UnsealedResult>().toEqualTypeOf<
-      Omit<EvaluationResult, 'proof' | 'fromStore' | 'pendingRules' | 'readsUndeclared'> &
-        Partial<Pick<EvaluationResult, 'pendingRules' | 'readsUndeclared'>>
-    >();
+    expectTypeOf<UnsealedResult>().toEqualTypeOf<Omit<EvaluationResult, 'proof' | 'fromStore'>>();
     expectTypeOf<UnsealedResult>().not.toHaveProperty('proof');
     expectTypeOf<UnsealedResult>().not.toHaveProperty('fromStore');
     expectTypeOf<UnsealedResult['outputs']>().toEqualTypeOf<EvaluationResult['outputs']>();
@@ -377,9 +373,11 @@ describe('9M1 sub-PR 1 (MC7): outcome types', () => {
     expectTypeOf<PendingRule>().not.toHaveProperty('subject');
   });
 
-  it('R4: the result lists (required on the result, optional on the unsealed one for now)', () => {
+  it('R4: the result lists, required on the result and on the unsealed one', () => {
     expectTypeOf<EvaluationResult['pendingRules']>().toEqualTypeOf<readonly PendingRule[]>();
     expectTypeOf<EvaluationResult['readsUndeclared']>().toEqualTypeOf<readonly string[]>();
+    expectTypeOf<UnsealedResult['pendingRules']>().toEqualTypeOf<readonly PendingRule[]>();
+    expectTypeOf<UnsealedResult['readsUndeclared']>().toEqualTypeOf<readonly string[]>();
   });
 
   it('R6: an output has a status, an optional value and a list of pending rules', () => {

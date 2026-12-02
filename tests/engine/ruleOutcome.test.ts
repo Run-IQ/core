@@ -1,9 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ERROR_CAUSES as specCauses } from '@run-iq/spec';
 import * as core from '../../src/index.js';
 import { PPEEngine } from '../../src/engine/PPEEngine.js';
+import { SnapshotSerializer } from '../../src/snapshot/SnapshotSerializer.js';
 import { makeRule, makeInput, StubModel, InMemorySnapshotAdapter } from '../helpers.js';
 
 describe('R2: one list of causes', () => {
@@ -53,7 +54,7 @@ describe('R9 and ruling 22: the deprecated reasons and the removed one', () => {
   });
 });
 
-describe('R4, written for the hand-back of PPEEngine.ts (it.fails flips when the engine is changed)', () => {
+describe('R4: the two lists of every result', () => {
   const engine = (): PPEEngine =>
     new PPEEngine({
       plugins: [
@@ -68,17 +69,83 @@ describe('R4, written for the hand-back of PPEEngine.ts (it.fails flips when the
       snapshot: new InMemorySnapshotAdapter(),
     });
 
-  // R4: every result carries `pendingRules` and `readsUndeclared`, frozen. The engine does not fill
-  // them yet: PPEEngine.ts is not touched until the machine session hands it back. Remove `.fails`
-  // when the two lists are set where the result is built.
-  it.fails(
-    'R4: the result has pendingRules and readsUndeclared, both frozen and empty',
-    async () => {
-      const result = await engine().evaluate([makeRule({ id: 'a', model: 'm' })], makeInput());
-      expect(result.pendingRules).toEqual([]);
-      expect(result.readsUndeclared).toEqual([]);
-      expect(Object.isFrozen(result.pendingRules)).toBe(true);
-      expect(Object.isFrozen(result.readsUndeclared)).toBe(true);
-    },
+  it('R4: the result has pendingRules and readsUndeclared, both frozen and empty', async () => {
+    const result = await engine().evaluate([makeRule({ id: 'a', model: 'm' })], makeInput());
+    expect(result.pendingRules).toEqual([]);
+    expect(result.readsUndeclared).toEqual([]);
+    expect(Object.isFrozen(result.pendingRules)).toBe(true);
+    expect(Object.isFrozen(result.readsUndeclared)).toBe(true);
+  });
+
+  it('afterEvaluate cannot push into them: the view is frozen', async () => {
+    const pushing = new PPEEngine({
+      plugins: [
+        {
+          name: 'h',
+          version: '1.0.0',
+          onInit: (c) => c.modelRegistry.register(new StubModel('m', 5)),
+          afterEvaluate: (_input, view) => {
+            (view.pendingRules as unknown as unknown[]).push({});
+          },
+        },
+      ],
+      dsls: [],
+      strict: false,
+    });
+    const error = await pushing
+      .evaluate([makeRule({ id: 'a', model: 'm' })], makeInput())
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'PLUGIN_HOOK', hook: 'afterEvaluate' });
+  });
+});
+
+describe('R47: the proofDetail of every skip counts toward the record precheck', () => {
+  const tagged = Array.from({ length: 30 }, (_, index) =>
+    makeRule({ id: `r${index}`, model: 'm', tags: ['x'.repeat(200)] }),
   );
+  const run = async (maxRecordLength: number): Promise<unknown> =>
+    new PPEEngine({
+      plugins: [
+        {
+          name: 'h',
+          version: '1.0.0',
+          onInit: (c) => c.modelRegistry.register(new StubModel('m', 5)),
+        },
+      ],
+      dsls: [],
+      strict: false,
+      limits: { maxRecordLength },
+    })
+      .evaluate(tagged, makeInput({ meta: { tenantId: 't', tags: ['y'] } }))
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+  it('is refused by the precheck, before the record is serialized', async () => {
+    const spy = vi.spyOn(SnapshotSerializer, 'serialize');
+    try {
+      // The smallest limit at which the evaluation passes: the size of the whole record.
+      let passing = 4_000;
+      while ((await run(passing)) !== undefined) passing += 500;
+      while ((await run(passing - 100)) === undefined) passing -= 100;
+      // The smallest limit at which the precheck lets the evaluation reach the serializer.
+      let reached = passing;
+      for (;;) {
+        spy.mockClear();
+        const error = await run(reached - 50);
+        if (spy.mock.calls.length > 0 || error === undefined) reached -= 50;
+        else break;
+      }
+      // The precheck is a lower bound of the record. Weighing the proofDetail of the 30 skips
+      // (about 7000 characters) brings it that much closer: the gap is about 23850 with it and
+      // 30850 without it.
+      expect(passing - reached).toBeLessThan(27_000);
+      spy.mockClear();
+      expect(await run(reached - 50)).toMatchObject({ limit: 'maxRecordLength' });
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
