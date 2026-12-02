@@ -158,6 +158,31 @@ describe('re-exports from spec', () => {
   });
 });
 
+describe('Rule extensions', () => {
+  const base: Rule = {
+    id: 'r1',
+    version: 1,
+    model: 'm',
+    params: {},
+    priority: 1,
+    effectiveFrom: '2025-01-01',
+    effectiveUntil: null,
+    dimensions: {},
+    tags: [],
+    checksum: 'a'.repeat(64),
+    extensions: { owner: { team: 'tax' } },
+  };
+
+  it('accepts extensions under the spec field and rejects an unknown top-level field', () => {
+    expectTypeOf(base.extensions).toEqualTypeOf<
+      { readonly [key: string]: JsonValue } | undefined
+    >();
+    // @ts-expect-error extensions belong under `extensions`, not as a top-level index signature
+    const withUnknownTopLevelExtension: Rule = { ...base, owner: 'tax' };
+    void withUnknownTopLevelExtension;
+  });
+});
+
 describe('EvaluationResult (decision)', () => {
   it('has no snapshotId anymore', () => {
     // @ts-expect-error snapshotId is replaced by the proof and the decision store
