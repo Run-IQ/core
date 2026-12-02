@@ -496,7 +496,6 @@ export class PPEEngine {
     // checksum is computed.
     this.#assertRecordRoom(sourceCopies, prepared.chars, 0, 0);
     const initialValidation = ruleValidator.validate(sourceCopies);
-    allSkipped.push(...initialValidation.invalid);
     allPending.push(...initialValidation.pending);
 
     // The ledger of the given rules: held by the engine alone, from here on. Hooks get views of
@@ -595,8 +594,13 @@ export class PPEEngine {
 
     // Step 6: Native exceptions. The short-circuited values feed the output combination; the
     // exception records are for the proof (Task 10).
-    const exceptionResult = exceptionProcessor.apply(filterResult.passed, this.#conflictMode);
+    const exceptionResult = exceptionProcessor.apply(
+      filterResult.passed,
+      this.#conflictMode,
+      initialValidation.paramsFaults,
+    );
     allSkipped.push(...exceptionResult.skipped);
+    allPending.push(...exceptionResult.pending);
 
     // Step 7: Dominance resolution
     const { kept: resolvedRules, skipped: dominanceSkipped } = this.#dominanceResolver.resolve(
@@ -613,8 +617,10 @@ export class PPEEngine {
       exceptionResult.shortCircuits,
       currentInputNodes,
       allPending,
+      exceptionResult.pendingOutputs,
     );
     allSkipped.push(...pipelineResult.skipped);
+    allPending.push(...pipelineResult.pending);
     // Every stage lists its own exclusions; the decision lists them by id@version, whatever the
     // order of the rules (the sort is stable: a rule's stages keep their order).
     const skippedRules = [...allSkipped].sort((a, b) => compareRuleIdentity(a.rule, b.rule));

@@ -539,11 +539,8 @@ export class RuleLedger {
       if (!validator.knowsModel(rule)) {
         fail(`added rule ${label}, whose model ${String(rule.model)} is not registered`);
       }
-      const { invalid, refused } = validator.validate([rule], false);
-      const [fault] = [
-        ...refused.map((r) => r.detail),
-        ...invalid.map((i) => i.detail ?? i.reason),
-      ];
+      const { refused } = validator.validate([rule], false);
+      const [fault] = refused.map((r) => r.detail);
       if (fault !== undefined) fail(`added rule ${label}: ${fault}`);
       added.set(label, rule);
     }

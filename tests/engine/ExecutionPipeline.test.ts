@@ -75,6 +75,7 @@ describe('ExecutionPipeline', () => {
       breakdown: [],
       applied: [],
       skipped: [],
+      pending: [],
     });
   });
 
@@ -171,23 +172,28 @@ describe('ExecutionPipeline', () => {
       const detail =
         'rules feeding output risk declare it differently: ' +
         'a@1 enum/highestPriority (low, high); b@1 string/highestPriority';
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule: a,
           proofDetail:
             'OUTPUT_MISMATCH: rules feeding output risk declare it differently: a@1 enum/highestPriority (low, high); b@1 string/highestPriority',
-          reason: 'OUTPUT_MISMATCH',
-          detail,
+          reason: 'ERROR',
+          detail: `OUTPUT_MISMATCH: ${detail}`,
+          missing: [],
         },
         {
           rule: b,
           proofDetail:
             'OUTPUT_MISMATCH: rules feeding output risk declare it differently: a@1 enum/highestPriority (low, high); b@1 string/highestPriority',
-          reason: 'OUTPUT_MISMATCH',
-          detail,
+          reason: 'ERROR',
+          detail: `OUTPUT_MISMATCH: ${detail}`,
+          missing: [],
         },
       ]);
-      expect(Object.keys(result.outputs)).toEqual(['value']);
+      expect(Object.keys(result.outputs)).toEqual(['risk', 'value']);
+      expect(result.outputs['risk']).toMatchObject({ status: 'undetermined', pending: ['a', 'b'] });
+      expect(result.outputs['risk']).not.toHaveProperty('value');
       expect(result.applied.map((r) => r.id)).toEqual(['v']);
       expect([scored.calls, labelled.calls]).toEqual([0, 0]);
     });
@@ -207,8 +213,14 @@ describe('ExecutionPipeline', () => {
         NONE,
         1,
       );
-      expect(result.skipped.map((s) => s.reason)).toEqual(['OUTPUT_MISMATCH', 'OUTPUT_MISMATCH']);
-      expect(result.outputs['risk']).toBeUndefined();
+      expect(result.skipped).toEqual([]);
+      expect(result.pending.map((s) => s.reason)).toEqual(['ERROR', 'ERROR']);
+      expect(result.pending.map((s) => s.detail.startsWith('OUTPUT_MISMATCH: '))).toEqual([
+        true,
+        true,
+      ]);
+      expect(result.outputs['risk']).toMatchObject({ status: 'undetermined', pending: ['a', 'b'] });
+      expect(result.outputs['risk']).not.toHaveProperty('value');
     });
 
     it('excludes a computed value out of the declared type with OUTPUT_MISMATCH', () => {
@@ -222,16 +234,20 @@ describe('ExecutionPipeline', () => {
         NONE,
         1,
       );
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule: b,
-          proofDetail:
-            'OUTPUT_MISMATCH: the contribution of b@1 to output risk does not match its declaration',
-          reason: 'OUTPUT_MISMATCH',
-          detail: 'output risk: value "unknown" does not match type enum (low, high)',
+          proofDetail: 'OUTPUT_MISMATCH: model risk of b@1 returned a value that is not an enum',
+          reason: 'ERROR',
+          detail:
+            'OUTPUT_MISMATCH: output risk: value "unknown" does not match type enum (low, high)',
+          missing: [],
         },
       ]);
-      expect(result.outputs['risk']?.value).toBe('low');
+      expect(result.outputs['risk']).toMatchObject({ status: 'undetermined', pending: ['b'] });
+      expect(result.outputs['risk']).not.toHaveProperty('value');
+      expect(result.outputs['risk']?.contributors).toEqual(['a']);
       expect(result.applied.map((r) => r.id)).toEqual(['a']);
       expect(trace.build().steps.map((s) => s.ruleId)).toEqual(['a']);
       expect(result.breakdown.map((s) => s.ruleId)).toEqual(['a']);
@@ -247,29 +263,39 @@ describe('ExecutionPipeline', () => {
       const a = makeRule({ id: 'a', model: 'obj', output: 'terms' });
       const n = makeRule({ id: 'n', model: 'nan' });
       const result = pipeline.execute([a, n], makeInput(), new TraceBuilder(), NONE, 1);
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule: a,
-          proofDetail: 'OUTPUT_MISMATCH: output terms of a@1 is not JSON',
-          reason: 'OUTPUT_MISMATCH',
-          detail: 'output terms: the value is not JSON at $.at (Date)',
+          proofDetail: 'OUTPUT_MISMATCH: model obj of a@1 returned a value that is not JSON',
+          reason: 'ERROR',
+          detail: 'OUTPUT_MISMATCH: output terms: the value is not JSON at $.at (Date)',
+          missing: [],
         },
         {
           rule: n,
-          proofDetail: 'OUTPUT_MISMATCH: output value of n@1 is not JSON',
-          reason: 'OUTPUT_MISMATCH',
-          detail: 'output value: the value is not JSON at $ (NaN)',
+          proofDetail: 'OUTPUT_MISMATCH: model nan of n@1 returned a value that is not JSON',
+          reason: 'ERROR',
+          detail: 'OUTPUT_MISMATCH: output value: the value is not JSON at $ (NaN)',
+          missing: [],
         },
       ]);
       expect(result.outputs).toEqual({
+        terms: {
+          name: 'terms',
+          type: 'object',
+          combine: 'highestPriority',
+          contributors: [],
+          status: 'undetermined',
+          pending: ['a'],
+        },
         value: {
           name: 'value',
           type: 'number',
           combine: 'sum',
-          value: 0,
           contributors: [],
-          status: 'determined',
-          pending: [],
+          status: 'undetermined',
+          pending: ['n'],
         },
       });
     });
@@ -501,8 +527,8 @@ describe('ExecutionPipeline', () => {
       ];
       const proofOf = (detail: string): string =>
         detail.includes('is not JSON')
-          ? 'OUTPUT_MISMATCH: output value of x@1 is not JSON'
-          : 'OUTPUT_MISMATCH: the contribution of x@1 to output value does not match its declaration';
+          ? 'OUTPUT_MISMATCH: model x of x@1 returned a value that is not JSON'
+          : 'OUTPUT_MISMATCH: model x of x@1 returned a value that is not a number';
       for (const { value, detail } of cases) {
         const pipeline = pipelineWith(
           new ValueModel('x', undefined, { x: value }),
@@ -516,10 +542,22 @@ describe('ExecutionPipeline', () => {
           NONE,
           1,
         );
-        expect(result.skipped).toEqual([
-          { rule: x, proofDetail: proofOf(detail), reason: 'OUTPUT_MISMATCH', detail },
+        expect(result.skipped).toEqual([]);
+        expect(result.pending).toEqual([
+          {
+            rule: x,
+            proofDetail: proofOf(detail),
+            reason: 'ERROR',
+            detail: `OUTPUT_MISMATCH: ${detail}`,
+            missing: [],
+          },
         ]);
-        expect(result.outputs.value.value).toBe(2);
+        expect(result.outputs.value).toMatchObject({
+          status: 'undetermined',
+          pending: ['x'],
+          contributors: ['y'],
+        });
+        expect(result.outputs.value).not.toHaveProperty('value');
       }
     });
 
@@ -535,13 +573,16 @@ describe('ExecutionPipeline', () => {
       expect(pipeline.execute([rule], makeInput(), new TraceBuilder(), NONE, 1).skipped).toEqual(
         [],
       );
-      expect(holey.execute([rule], makeInput(), new TraceBuilder(), NONE, 1).skipped).toEqual([
+      const holeyResult = holey.execute([rule], makeInput(), new TraceBuilder(), NONE, 1);
+      expect(holeyResult.skipped).toEqual([]);
+      expect(holeyResult.pending).toEqual([
         {
           rule,
           proofDetail: 'OUTPUT_MISMATCH: output o of a@1 cannot be copied',
-          reason: 'OUTPUT_MISMATCH',
+          reason: 'ERROR',
           detail:
-            'output o: the model returned a value that cannot be copied: output o/a/b/1 is not JSON: undefined',
+            'OUTPUT_MISMATCH: output o: the model returned a value that cannot be copied: output o/a/b/1 is not JSON: undefined',
+          missing: [],
         },
       ]);
     });
@@ -558,15 +599,22 @@ describe('ExecutionPipeline', () => {
       NONE,
       1,
     );
-    expect(result.skipped).toEqual([
+    expect(result.skipped).toEqual([]);
+    expect(result.pending).toEqual([
       {
         rule: a,
         proofDetail: 'OUTPUT_MISMATCH: output value must be a number: a@1 declares it boolean/all',
-        reason: 'OUTPUT_MISMATCH',
-        detail: 'output value must be a number: a@1 declares it boolean/all',
+        reason: 'ERROR',
+        detail: 'OUTPUT_MISMATCH: output value must be a number: a@1 declares it boolean/all',
+        missing: [],
       },
     ]);
-    expect(result.outputs.value.value).toBe(3);
+    expect(result.outputs.value).toMatchObject({
+      status: 'undetermined',
+      pending: ['a'],
+      contributors: ['m'],
+    });
+    expect(result.outputs.value).not.toHaveProperty('value');
     expect(result.outputs['ok']?.value).toBe(true);
     expect(flag.calls).toBe(1);
   });
@@ -700,11 +748,13 @@ describe('ExecutionPipeline', () => {
       const detail =
         'rules feeding output tax declare it differently: ' +
         'a@1 decimal/sum rounding 2 halfUp; b@1 decimal/sum rounding 0 floor at contribution';
-      expect(result.skipped.map((s) => [s.rule.id, s.reason, s.detail])).toEqual([
-        ['a', 'OUTPUT_MISMATCH', detail],
-        ['b', 'OUTPUT_MISMATCH', detail],
+      expect(result.skipped).toEqual([]);
+      expect(result.pending.map((s) => [s.rule.id, s.reason, s.detail])).toEqual([
+        ['a', 'ERROR', `OUTPUT_MISMATCH: ${detail}`],
+        ['b', 'ERROR', `OUTPUT_MISMATCH: ${detail}`],
       ]);
-      expect(result.outputs['tax']).toBeUndefined();
+      expect(result.outputs['tax']).toMatchObject({ status: 'undetermined', pending: ['a', 'b'] });
+      expect(result.outputs['tax']).not.toHaveProperty('value');
       expect([two.calls, zero.calls]).toEqual([0, 0]);
     });
 
@@ -737,16 +787,19 @@ describe('ExecutionPipeline', () => {
       const amount = new ValueModel('amount', { type: 'decimal', combine: 'sum' }, { a: '1' });
       const a = makeRule({ id: 'a', model: 'amount' });
       const result = pipelineWith(amount).execute([a], makeInput(), new TraceBuilder(), NONE, 1);
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule: a,
           proofDetail:
             'OUTPUT_MISMATCH: output value must be a number: a@1 declares it decimal/sum',
-          reason: 'OUTPUT_MISMATCH',
-          detail: 'output value must be a number: a@1 declares it decimal/sum',
+          reason: 'ERROR',
+          detail: 'OUTPUT_MISMATCH: output value must be a number: a@1 declares it decimal/sum',
+          missing: [],
         },
       ]);
-      expect(result.outputs.value.value).toBe(0);
+      expect(result.outputs.value).toMatchObject({ status: 'undetermined', pending: ['a'] });
+      expect(result.outputs.value).not.toHaveProperty('value');
       expect(amount.calls).toBe(0);
     });
 

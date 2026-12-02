@@ -27,7 +27,9 @@ import { clipFault } from './pluginPort.js';
 import { UnexpectedEngineError } from '../errors/UnexpectedEngineError.js';
 import type { EngineLimits } from '../limits.js';
 import type { Contribution } from './OutputCombiner.js';
+import { pendingRule } from './ruleOutcome.js';
 import type { PendingRule } from './ruleOutcome.js';
+import type { PendingOutput } from './ExceptionProcessor.js';
 import { compareByPriorityThenIdentity, compareRuleIdentity } from './resolveTie.js';
 import {
   declarationKey,
@@ -46,6 +48,8 @@ export interface PipelineResult {
   readonly applied: Rule[];
   /** The rules excluded here, by priority descending then id@version. */
   readonly skipped: SkippedRule[];
+  /** The rules this stage could not compute (pending `ERROR`), by priority then id@version. */
+  readonly pending: PendingRule[];
 }
 
 /** A contribution as the breakdown and the trace record it. */
@@ -70,14 +74,23 @@ const sameRule = (a: Rule, b: Rule): boolean => a.id === b.id && a.version === b
 function readCalculation(
   raw: unknown,
   declaration: OutputDeclaration,
-): { value: unknown; detail?: unknown } {
+):
+  | { readonly kind: 'value'; readonly value: unknown; readonly detail: unknown }
+  | { readonly kind: 'extra'; readonly keys: string[] } {
   if (isPlainObject(raw) && Object.hasOwn(raw, 'value')) {
-    const wrapped =
-      declaration.type !== 'object' ||
-      Object.keys(raw).every((key) => key === 'value' || key === 'detail');
-    if (wrapped) return { value: raw['value'], detail: raw['detail'] };
+    const extra = Object.keys(raw).filter((key) => key !== 'value' && key !== 'detail');
+    if (extra.length === 0) {
+      return {
+        kind: 'value',
+        value: raw['value'],
+        detail: Object.hasOwn(raw, 'detail') ? raw['detail'] : undefined,
+      };
+    }
+    // An object output keeps the whole object as its value; any other type has no member to give
+    // a key beside `value` and `detail` (M3): the model returned something it was not asked for.
+    if (declaration.type !== 'object') return { kind: 'extra', keys: extra };
   }
-  return { value: raw };
+  return { kind: 'value', value: raw, detail: undefined };
 }
 
 const emptyDefaultOutput = (): DecisionOutput => ({
@@ -129,11 +142,14 @@ export class ExecutionPipeline {
     shortCircuits: ReadonlyMap<string, ShortCircuit>,
     inputNodes: number,
     pendingRules: ReadonlyArray<PendingRule> = [],
+    pendingOutputs: ReadonlyArray<PendingOutput> = [],
   ): PipelineResult {
     const outputs = new Map<string, DecisionOutput>();
     const steps: Step[] = [];
     const applied: Rule[] = [];
     const skipped: SkippedRule[] = [];
+    /** The rules this stage could not compute: pending `ERROR`, never excluded. */
+    const own: PendingRule[] = [];
 
     // A short-circuit step may cite a carrier that a later stage skipped (dominance...): its
     // exceptions fired and are final. `detail.shortCircuit` marks these steps.
@@ -180,12 +196,15 @@ export class ExecutionPipeline {
       for (const rule of candidates) {
         const declaration = declarationOf(this.modelRegistry, rule);
         if (refusesDeclaration(name, declaration)) {
-          skipped.push({
-            rule,
-            reason: 'OUTPUT_MISMATCH',
-            detail: `output ${name} must be a number: ${ruleLabel(rule)} declares it ${describeDeclaration(declaration)}`,
-            proofDetail: `OUTPUT_MISMATCH: output ${name} must be a number: ${ruleLabel(rule)} declares it ${describeDeclaration(declaration)}`,
-          });
+          own.push(
+            pendingRule({
+              rule,
+              reason: 'ERROR',
+              detail: `OUTPUT_MISMATCH: output ${name} must be a number: ${ruleLabel(rule)} declares it ${describeDeclaration(declaration)}`,
+              proofDetail: `OUTPUT_MISMATCH: output ${name} must be a number: ${ruleLabel(rule)} declares it ${describeDeclaration(declaration)}`,
+              missing: [],
+            }),
+          );
         } else {
           declared.push({ rule, declaration });
         }
@@ -200,12 +219,15 @@ export class ExecutionPipeline {
           .map((d) => `${ruleLabel(d.rule)} ${describeDeclaration(d.declaration)}`)
           .join('; ');
         for (const rule of feeders) {
-          skipped.push({
-            rule,
-            reason: 'OUTPUT_MISMATCH',
-            detail: `rules feeding output ${name} declare it differently: ${described}`,
-            proofDetail: `OUTPUT_MISMATCH: rules feeding output ${name} declare it differently: ${described}`,
-          });
+          own.push(
+            pendingRule({
+              rule,
+              reason: 'ERROR',
+              detail: `OUTPUT_MISMATCH: rules feeding output ${name} declare it differently: ${described}`,
+              proofDetail: `OUTPUT_MISMATCH: rules feeding output ${name} declare it differently: ${described}`,
+              missing: [],
+            }),
+          );
         }
         continue;
       }
@@ -228,23 +250,29 @@ export class ExecutionPipeline {
         } catch (error) {
           handleThrown(error);
           if (views.wrote === undefined) throw UnexpectedEngineError.foreign(error);
-          skipped.push({
-            rule,
-            reason: 'MODEL_ERROR',
-            detail: views.wrote,
-            proofDetail: writeProof(rule),
-          });
+          own.push(
+            pendingRule({
+              rule,
+              reason: 'ERROR',
+              detail: `MODEL_ERROR: ${views.wrote}`,
+              proofDetail: writeProof(rule),
+              missing: [],
+            }),
+          );
           continue;
         }
         // A refused write taints the call even when the model caught the error and returned
         // normally: the slot of the call is set, so the rule is excluded (AE4).
         if (views.wrote !== undefined) {
-          skipped.push({
-            rule,
-            reason: 'MODEL_ERROR',
-            detail: views.wrote,
-            proofDetail: writeProof(rule),
-          });
+          own.push(
+            pendingRule({
+              rule,
+              reason: 'ERROR',
+              detail: `MODEL_ERROR: ${views.wrote}`,
+              proofDetail: writeProof(rule),
+              missing: [],
+            }),
+          );
           continue;
         }
         // What the model returns is data the engine copies once, bounded (`maxRuleLeaves` nodes,
@@ -265,53 +293,82 @@ export class ExecutionPipeline {
           // An output past a bound of one value is that rule's fault (a fault stops at what it
           // touches); the budget of the whole evaluation is the engine's (B68).
           if (isRaisedLimit(error) && PER_VALUE_LIMITS.has(error.limit)) {
-            skipped.push({
-              rule,
-              reason: 'MODEL_ERROR',
-              detail: clipFault(error.message),
-              proofDetail: `MODEL_ERROR: model ${rule.model} of ${ruleLabel(rule)} returned an output past ${error.limit}`,
-            });
+            own.push(
+              pendingRule({
+                rule,
+                reason: 'ERROR',
+                detail: `MODEL_ERROR: ${clipFault(error.message)}`,
+                proofDetail: `MODEL_ERROR: model ${rule.model} of ${ruleLabel(rule)} returned an output past ${error.limit}`,
+                missing: [],
+              }),
+            );
             continue;
           }
           const causes = isReadFailure(error) ? causesOf(error) : [];
           if (views.wrote !== undefined) {
-            skipped.push({
-              rule,
-              reason: 'MODEL_ERROR',
-              detail: views.wrote,
-              proofDetail: writeProof(rule),
-            });
+            own.push(
+              pendingRule({
+                rule,
+                reason: 'ERROR',
+                detail: `MODEL_ERROR: ${views.wrote}`,
+                proofDetail: writeProof(rule),
+                missing: [],
+              }),
+            );
             continue;
           }
           if (causes.length > 0) throw UnexpectedEngineError.foreign(causes[0]);
-          skipped.push({
-            rule,
-            reason: 'OUTPUT_MISMATCH',
-            detail: `output ${name}: the model returned a value that cannot be copied: ${clip(describeThrown(error))}`,
-            proofDetail: `OUTPUT_MISMATCH: output ${name} of ${ruleLabel(rule)} cannot be copied`,
-          });
+          own.push(
+            pendingRule({
+              rule,
+              reason: 'ERROR',
+              detail: `OUTPUT_MISMATCH: output ${name}: the model returned a value that cannot be copied: ${clip(describeThrown(error))}`,
+              proofDetail: `OUTPUT_MISMATCH: output ${name} of ${ruleLabel(rule)} cannot be copied`,
+              missing: [],
+            }),
+          );
           continue;
         }
         // A write made while the engine read the output (a getter of it) and caught by the model
         // taints the call as well: the slot is set, so the rule is excluded (AG2).
         if (views.wrote !== undefined) {
-          skipped.push({
-            rule,
-            reason: 'MODEL_ERROR',
-            detail: views.wrote,
-            proofDetail: writeProof(rule),
-          });
+          own.push(
+            pendingRule({
+              rule,
+              reason: 'ERROR',
+              detail: `MODEL_ERROR: ${views.wrote}`,
+              proofDetail: writeProof(rule),
+              missing: [],
+            }),
+          );
           continue;
         }
         const durationMs = Math.round((performance.now() - start) * 100) / 100;
-        const { value, detail } = readCalculation(raw, declaration);
+        const read = readCalculation(raw, declaration);
+        if (read.kind === 'extra') {
+          own.push(
+            pendingRule({
+              rule,
+              reason: 'ERROR',
+              detail: `OUTPUT_MISMATCH: output ${name}: the model returned keys other than value and detail: ${clip(read.keys.join(', '))}`,
+              // The keys are the model's text: never in the proof.
+              proofDetail: `OUTPUT_MISMATCH: model ${rule.model} of ${ruleLabel(rule)} returned keys other than value and detail`,
+              missing: [],
+            }),
+          );
+          continue;
+        }
+        const { value, detail } = read;
         if (!isJsonValue(value)) {
-          skipped.push({
-            rule,
-            reason: 'OUTPUT_MISMATCH',
-            detail: `output ${name}: the value is not JSON at ${findNonJson(value) ?? '$'}`,
-            proofDetail: `OUTPUT_MISMATCH: output ${name} of ${ruleLabel(rule)} is not JSON`,
-          });
+          own.push(
+            pendingRule({
+              rule,
+              reason: 'ERROR',
+              detail: `OUTPUT_MISMATCH: output ${name}: the value is not JSON at ${findNonJson(value) ?? '$'}`,
+              proofDetail: `OUTPUT_MISMATCH: model ${rule.model} of ${ruleLabel(rule)} returned a value that is not JSON`,
+              missing: [],
+            }),
+          );
           continue;
         }
         contributions.push({ rule, value });
@@ -327,6 +384,7 @@ export class ExecutionPipeline {
 
       const combined = OutputCombiner.combine(name, declaration, contributions, this.conflictMode);
       skipped.push(...combined.skipped);
+      own.push(...combined.pending);
       if (combined.output !== undefined) outputs.set(name, combined.output);
       for (const [rule, step] of computed) {
         const recorded = combined.recorded.get(rule);
@@ -372,7 +430,7 @@ export class ExecutionPipeline {
       });
     }
 
-    this.markUndetermined(outputs, pendingRules);
+    this.markUndetermined(outputs, [...pendingRules, ...own], pendingOutputs);
     const value = outputs.get(DEFAULT_OUTPUT) ?? emptyDefaultOutput();
     outputs.set(DEFAULT_OUTPUT, value);
     const named = Object.fromEntries([...outputs].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
@@ -391,6 +449,7 @@ export class ExecutionPipeline {
       })),
       applied: applied.sort(compareByPriorityThenIdentity),
       skipped: skipped.sort((a, b) => compareByPriorityThenIdentity(a.rule, b.rule)),
+      pending: own.sort((a, b) => compareByPriorityThenIdentity(a.rule, b.rule)),
     };
   }
 
@@ -403,6 +462,7 @@ export class ExecutionPipeline {
   private markUndetermined(
     outputs: Map<string, DecisionOutput>,
     pendingRules: ReadonlyArray<PendingRule>,
+    pendingOutputs: ReadonlyArray<PendingOutput>,
   ): void {
     const feeders = new Map<string, Rule[]>();
     for (const pending of [...pendingRules].sort((a, b) =>
@@ -415,6 +475,16 @@ export class ExecutionPipeline {
       if (list === undefined) feeders.set(name, [pending.rule]);
       else list.push(pending.rule);
     }
+    // A pending carrier's short-circuit makes its output undetermined when a declaration is known
+    // (R33): the carrier is that output's pending feeder.
+    const named = new Map<string, OutputDeclaration>();
+    for (const { output, carrier, declaration } of pendingOutputs) {
+      const list = feeders.get(output);
+      if (list === undefined) feeders.set(output, [carrier]);
+      else if (!list.includes(carrier)) list.push(carrier);
+      named.set(output, declaration);
+    }
+    for (const rules of feeders.values()) rules.sort(compareByPriorityThenIdentity);
     for (const [name, rules] of feeders) {
       // Each id once, in contribution order (a Set keeps the first place: linear).
       const ids = [...new Set(rules.map((rule) => rule.id))];
@@ -425,6 +495,8 @@ export class ExecutionPipeline {
         delete rest['value'];
         outputs.set(name, {
           ...(rest as unknown as DecisionOutput),
+          // A pending rule is no contributor: it is in one list only.
+          contributors: existing.contributors.filter((id) => !ids.includes(id)),
           status: 'undetermined',
           pending: ids,
         });
@@ -432,7 +504,11 @@ export class ExecutionPipeline {
       }
       const [first] = rules;
       if (first === undefined) continue;
-      const declaration = declarationOf(this.modelRegistry, first);
+      const declaration =
+        named.get(name) ??
+        (name === DEFAULT_OUTPUT
+          ? DEFAULT_OUTPUT_DECLARATION
+          : declarationOf(this.modelRegistry, first));
       outputs.set(name, {
         name,
         type: declaration.type,

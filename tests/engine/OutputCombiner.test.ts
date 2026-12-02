@@ -52,21 +52,21 @@ describe('OutputCombiner', () => {
     });
 
     it('refuses a contribution that is not a boolean, with OUTPUT_MISMATCH', () => {
-      const { output, skipped } = OutputCombiner.combine(
+      const { output, pending } = OutputCombiner.combine(
         'flags',
         COUNT,
         [of(a, true), of(b, 1)],
         'throw',
       );
       expect(output?.value).toBe(1);
-      expect(skipped).toEqual([
+      expect(pending).toEqual([
         {
           rule: b,
-          proofDetail:
-            'OUTPUT_MISMATCH: the contribution of b@1 to output flags does not match its declaration',
-          reason: 'OUTPUT_MISMATCH',
+          proofDetail: 'OUTPUT_MISMATCH: model m of b@1 returned a value that is not a number',
+          reason: 'ERROR',
+          missing: [],
           detail:
-            'output flags: value 1 does not match type number: a count takes a boolean (true is counted)',
+            'OUTPUT_MISMATCH: output flags: value 1 does not match type number: a count takes a boolean (true is counted)',
         },
       ]);
     });
@@ -320,7 +320,7 @@ describe('OutputCombiner', () => {
 
     it('excludes a contribution that is not an array with OUTPUT_MISMATCH', () => {
       const bad = rule('bad');
-      const { output, skipped } = OutputCombiner.combine(
+      const { output, pending } = OutputCombiner.combine(
         'obligations',
         LIST,
         [of(rule('a'), ['x']), of(bad, 'x')],
@@ -328,13 +328,13 @@ describe('OutputCombiner', () => {
       );
       expect(output?.value).toEqual(['x']);
       expect(output?.contributors).toEqual(['a']);
-      expect(skipped).toEqual([
+      expect(pending).toEqual([
         {
           rule: bad,
-          proofDetail:
-            'OUTPUT_MISMATCH: the contribution of bad@1 to output obligations does not match its declaration',
-          reason: 'OUTPUT_MISMATCH',
-          detail: 'output obligations: value "x" does not match type list',
+          proofDetail: 'OUTPUT_MISMATCH: model m of bad@1 returned a value that is not a list',
+          reason: 'ERROR',
+          missing: [],
+          detail: 'OUTPUT_MISMATCH: output obligations: value "x" does not match type list',
         },
       ]);
     });
@@ -371,13 +371,14 @@ describe('OutputCombiner', () => {
         'throw',
       );
       expect(risk.output?.value).toBe('low');
-      expect(risk.skipped).toEqual([
+      expect(risk.pending).toEqual([
         {
           rule: medium,
-          proofDetail:
-            'OUTPUT_MISMATCH: the contribution of m@1 to output risk does not match its declaration',
-          reason: 'OUTPUT_MISMATCH',
-          detail: 'output risk: value "severe" does not match type enum (low, medium, high)',
+          proofDetail: 'OUTPUT_MISMATCH: model m of m@1 returned a value that is not an enum',
+          reason: 'ERROR',
+          missing: [],
+          detail:
+            'OUTPUT_MISMATCH: output risk: value "severe" does not match type enum (low, medium, high)',
         },
       ]);
       const sum = OutputCombiner.combine(
@@ -387,27 +388,28 @@ describe('OutputCombiner', () => {
         'throw',
       );
       expect(sum.output?.value).toBe(1);
-      expect(sum.skipped).toEqual([
+      expect(sum.pending).toEqual([
         {
           rule: text,
-          proofDetail:
-            'OUTPUT_MISMATCH: the contribution of t@1 to output value does not match its declaration',
-          reason: 'OUTPUT_MISMATCH',
-          detail: 'output value: value "2" does not match type number',
+          proofDetail: 'OUTPUT_MISMATCH: model m of t@1 returned a value that is not a number',
+          reason: 'ERROR',
+          missing: [],
+          detail: 'OUTPUT_MISMATCH: output value: value "2" does not match type number',
         },
       ]);
     });
 
     it('gives no output when no contribution is valid', () => {
-      const { output, skipped } = OutputCombiner.combine('risk', RISK, [of(rule('a'), 3)], 'throw');
+      const { output, pending } = OutputCombiner.combine('risk', RISK, [of(rule('a'), 3)], 'throw');
       expect(output).toBeUndefined();
-      expect(skipped.map((s) => s.reason)).toEqual(['OUTPUT_MISMATCH']);
+      expect(pending.map((s) => s.reason)).toEqual(['ERROR']);
     });
 
     it('gives no output for no contribution', () => {
       expect(OutputCombiner.combine('value', NUMBER('sum'), [], 'throw')).toEqual({
         output: undefined,
         skipped: [],
+        pending: [],
         recorded: new Map(),
       });
     });
@@ -449,27 +451,27 @@ describe('OutputCombiner', () => {
     it('reports NaN and Infinity reaching it directly as OUTPUT_MISMATCH, without throwing', () => {
       const n = rule('n');
       const i = rule('i');
-      const { output, skipped } = OutputCombiner.combine(
+      const { output, pending } = OutputCombiner.combine(
         'value',
         NUMBER('max'),
         [of(n, NaN), of(i, -Infinity), of(rule('a'), 3)],
         'throw',
       );
       expect(output?.value).toBe(3);
-      expect(skipped).toEqual([
+      expect(pending).toEqual([
         {
           rule: i,
-          proofDetail:
-            'OUTPUT_MISMATCH: the contribution of i@1 to output value does not match its declaration',
-          reason: 'OUTPUT_MISMATCH',
-          detail: 'output value: value -Infinity does not match type number',
+          proofDetail: 'OUTPUT_MISMATCH: model m of i@1 returned a value that is not a number',
+          reason: 'ERROR',
+          missing: [],
+          detail: 'OUTPUT_MISMATCH: output value: value -Infinity does not match type number',
         },
         {
           rule: n,
-          proofDetail:
-            'OUTPUT_MISMATCH: the contribution of n@1 to output value does not match its declaration',
-          reason: 'OUTPUT_MISMATCH',
-          detail: 'output value: value NaN does not match type number',
+          proofDetail: 'OUTPUT_MISMATCH: model m of n@1 returned a value that is not a number',
+          reason: 'ERROR',
+          missing: [],
+          detail: 'OUTPUT_MISMATCH: output value: value NaN does not match type number',
         },
       ]);
     });
@@ -548,7 +550,7 @@ describe('OutputCombiner', () => {
       const e = rule('e');
       const t = rule('t');
       const n = rule('n');
-      const { output, skipped, recorded } = OutputCombiner.combine(
+      const { output, pending, recorded } = OutputCombiner.combine(
         'amount',
         DECIMAL('sum'),
         [of(f, 0.1), of(u, 2 ** 53), of(e, '1e3'), of(t, 'abc'), of(n, null), of(a, '1')],
@@ -559,41 +561,41 @@ describe('OutputCombiner', () => {
       const expected =
         'does not match type decimal: expected a decimal string (an optional "-", digits, ' +
         'an optional "." and digits, no exponent) or a safe integer';
-      expect(skipped).toEqual([
+      expect(pending).toEqual([
         {
           rule: e,
-          proofDetail:
-            'OUTPUT_MISMATCH: the contribution of e@1 to output amount does not match its declaration',
-          reason: 'OUTPUT_MISMATCH',
-          detail: `output amount: value "1e3" ${expected}`,
+          proofDetail: 'OUTPUT_MISMATCH: model m of e@1 returned a value that is not a decimal',
+          reason: 'ERROR',
+          missing: [],
+          detail: `OUTPUT_MISMATCH: output amount: value "1e3" ${expected}`,
         },
         {
           rule: f,
-          proofDetail:
-            'OUTPUT_MISMATCH: the contribution of f@1 to output amount does not match its declaration',
-          reason: 'OUTPUT_MISMATCH',
-          detail: `output amount: value 0.1 ${expected}`,
+          proofDetail: 'OUTPUT_MISMATCH: model m of f@1 returned a value that is not a decimal',
+          reason: 'ERROR',
+          missing: [],
+          detail: `OUTPUT_MISMATCH: output amount: value 0.1 ${expected}`,
         },
         {
           rule: n,
-          proofDetail:
-            'OUTPUT_MISMATCH: the contribution of n@1 to output amount does not match its declaration',
-          reason: 'OUTPUT_MISMATCH',
-          detail: `output amount: value null ${expected}`,
+          proofDetail: 'OUTPUT_MISMATCH: model m of n@1 returned a value that is not a decimal',
+          reason: 'ERROR',
+          missing: [],
+          detail: `OUTPUT_MISMATCH: output amount: value null ${expected}`,
         },
         {
           rule: t,
-          proofDetail:
-            'OUTPUT_MISMATCH: the contribution of t@1 to output amount does not match its declaration',
-          reason: 'OUTPUT_MISMATCH',
-          detail: `output amount: value "abc" ${expected}`,
+          proofDetail: 'OUTPUT_MISMATCH: model m of t@1 returned a value that is not a decimal',
+          reason: 'ERROR',
+          missing: [],
+          detail: `OUTPUT_MISMATCH: output amount: value "abc" ${expected}`,
         },
         {
           rule: u,
-          proofDetail:
-            'OUTPUT_MISMATCH: the contribution of u@1 to output amount does not match its declaration',
-          reason: 'OUTPUT_MISMATCH',
-          detail: `output amount: value 9007199254740992 ${expected}`,
+          proofDetail: 'OUTPUT_MISMATCH: model m of u@1 returned a value that is not a decimal',
+          reason: 'ERROR',
+          missing: [],
+          detail: `OUTPUT_MISMATCH: output amount: value 9007199254740992 ${expected}`,
         },
       ]);
     });

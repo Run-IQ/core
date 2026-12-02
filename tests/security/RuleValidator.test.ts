@@ -16,7 +16,7 @@ describe('RuleValidator', () => {
     const rule = makeRule({ id: 'r1', model: 'm', params: { rate: 0.18 } });
     const result = validator.validate([rule]);
     expect(result.valid).toHaveLength(1);
-    expect(result.invalid).toHaveLength(0);
+    expect(result.paramsFaults.size).toBe(0);
   });
 
   it('rejects rules with tampered checksum: a ValidationError by default, pending in skip mode', () => {
@@ -27,7 +27,7 @@ describe('RuleValidator', () => {
     const tampered = { ...rule, checksum: 'bad_checksum' };
     expect(() => new RuleValidator(registry).validate([tampered])).toThrow(ValidationError);
     const result = new RuleValidator(registry, 'skip').validate([tampered]);
-    expect(result.invalid).toEqual([]);
+    expect(result.paramsFaults.size).toBe(0);
     expect(result.pending).toHaveLength(1);
     expect(result.pending[0]!.detail).toBe(
       'CHECKSUM_MISMATCH: checksum of r1@1 does not match its content',
@@ -47,9 +47,13 @@ describe('RuleValidator', () => {
 
     const rule = makeRule({ id: 'r1', model: 'bad', params: { x: 1 } });
     const result = validator.validate([rule]);
-    expect(result.invalid).toHaveLength(1);
-    expect(result.invalid[0]!.reason).toBe('INVALID_PARAMS');
-    expect(result.invalid[0]!.detail).toBe('Invalid params for rule r1@1 (model bad): bad param');
+    expect(result.valid).toEqual([rule]);
+    expect(result.paramsFaults.size).toBe(1);
+    expect(result.paramsFaults.get('r1@1')).toEqual({
+      cause: 'INVALID_PARAMS',
+      detail: 'INVALID_PARAMS: Invalid params for rule r1@1 (model bad): bad param',
+      proofDetail: 'INVALID_PARAMS: model bad refused the params of r1@1',
+    });
   });
 
   it('says so when a model refuses params without giving errors', () => {
@@ -61,8 +65,13 @@ describe('RuleValidator', () => {
       calculate: () => 0,
     });
     const result = new RuleValidator(registry).validate([makeRule({ id: 'r1', model: 'mute' })]);
-    expect(result.invalid.map((s) => [s.reason, s.detail])).toEqual([
-      ['INVALID_PARAMS', 'Invalid params for rule r1@1 (model mute): the model gave no error'],
+    expect(result.valid).toHaveLength(1);
+    expect([...result.paramsFaults].map(([key, f]) => [key, f.cause, f.detail])).toEqual([
+      [
+        'r1@1',
+        'INVALID_PARAMS',
+        'INVALID_PARAMS: Invalid params for rule r1@1 (model mute): the model gave no error',
+      ],
     ]);
   });
 
@@ -109,7 +118,7 @@ describe('RuleValidator', () => {
     });
     const result = new RuleValidator(registry).validate([carrier]);
     expect(result.valid).toEqual([carrier]);
-    expect(result.invalid).toEqual([]);
+    expect(result.paramsFaults.size).toBe(0);
   });
 
   it('makes a malformed rule pending INVALID_RULE with the spec error as detail (skip mode)', () => {
@@ -118,7 +127,7 @@ describe('RuleValidator', () => {
     const malformed = { ...rule, effectiveFrom: new Date('not a date') };
     const result = validator.validate([malformed]);
     expect(result.valid).toHaveLength(0);
-    expect(result.invalid).toEqual([]);
+    expect(result.paramsFaults.size).toBe(0);
     expect(result.pending).toHaveLength(1);
     expect(result.pending[0]!.reason).toBe('ERROR');
     expect(result.pending[0]!.detail).toMatch(/^INVALID_RULE: Invalid rule r1@1: .*effectiveFrom/);

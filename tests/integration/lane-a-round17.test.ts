@@ -87,7 +87,10 @@ describe('AL4: a patched Symbol.prototype.toString never runs', () => {
     patch();
     const writer = new PPEEngine({ plugins: [host], dsls: [], strict: false });
     const result = await writer.evaluate([makeRule({ id: 'w', model: 'writer' })], makeInput());
-    expect(result.skippedRules[0]?.detail).toContain('Symbol(written)');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toMatch(/^MODEL_ERROR: wrote to its input: /);
+    expect(result.pendingRules[0]?.detail).toContain('Symbol(written)');
     const annotating = new PPEEngine({
       plugins: [
         host,

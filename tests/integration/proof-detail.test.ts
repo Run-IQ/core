@@ -303,12 +303,14 @@ describe('R44: the proofDetail of the faults that make a rule pending', () => {
       {},
       [withStrict],
     );
-    expect(only(result, 'T').reason).toBe('INVALID_PARAMS');
-    expect(only(result, 'T').proofDetail).toBe(
+    expect(result.skippedRules).toEqual([]);
+    expect(pendingOf(result, 'T').reason).toBe('ERROR');
+    expect(pendingOf(result, 'T').proofDetail).toBe(
       'INVALID_PARAMS: model strict refused the params of T@1 after substitution by C@1',
     );
-    expect(only(result, 'T').proofDetail).not.toContain(SECRET);
-    expect(only(result, 'T').detail).toContain(SECRET);
+    expect(pendingOf(result, 'T').proofDetail).not.toContain(SECRET);
+    expect(pendingOf(result, 'T').detail).toMatch(/^INVALID_PARAMS: /);
+    expect(pendingOf(result, 'T').detail).toContain(SECRET);
   });
 
   it('a validateParams that breaks its contract after a substitution', async () => {
@@ -318,8 +320,9 @@ describe('R44: the proofDetail of the faults that make a rule pending', () => {
       {},
       [withStrict],
     );
-    expect(only(result, 'T').reason).toBe('MODEL_ERROR');
-    expect(only(result, 'T').proofDetail).toBe(
+    expect(result.skippedRules).toEqual([]);
+    expect(pendingOf(result, 'T').reason).toBe('ERROR');
+    expect(pendingOf(result, 'T').proofDetail).toBe(
       'MODEL_ERROR: model strict of T@1 broke its contract in validateParams after substitution by C@1',
     );
   });
@@ -371,11 +374,13 @@ describe('R44: the proofDetail of the faults that make a rule pending', () => {
       {},
       [writer],
     );
-    expect(only(result, 'w').reason).toBe('MODEL_ERROR');
-    expect(only(result, 'w').proofDetail).toBe(
+    expect(result.skippedRules).toEqual([]);
+    expect(pendingOf(result, 'w').reason).toBe('ERROR');
+    expect(pendingOf(result, 'w').detail).toMatch(/^MODEL_ERROR: wrote to its input: /);
+    expect(pendingOf(result, 'w').proofDetail).toBe(
       'MODEL_ERROR: model writer of w@1 wrote to its input',
     );
-    expect(only(result, 'w').proofDetail).not.toContain(SECRET);
+    expect(pendingOf(result, 'w').proofDetail).not.toContain(SECRET);
     const noDsl = await run([
       makeRule({ id: 'n', model: 'm', condition: { dsl: 'missing', value: {} } }),
     ]);

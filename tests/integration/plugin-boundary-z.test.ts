@@ -513,7 +513,9 @@ describe('Z10: survivors and the rest of the table', () => {
         [makeRule({ id: 'e', model: 'evil' })],
         makeInput({ requestId: `r-${JSON.stringify(errors)}` }),
       );
-      expect(result.skippedRules[0]?.reason, JSON.stringify(errors)).toBe('MODEL_ERROR');
+      expect(result.skippedRules, JSON.stringify(errors)).toEqual([]);
+      expect(result.pendingRules[0]?.reason, JSON.stringify(errors)).toBe('ERROR');
+      expect(result.pendingRules[0]?.detail, JSON.stringify(errors)).toMatch(/^MODEL_ERROR: /);
     }
   });
 

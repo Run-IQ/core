@@ -5,7 +5,6 @@ import { askValidateParams, defaultCrossing } from '../engine/pluginBoundary.js'
 import type { Crossing } from '../engine/pluginBoundary.js';
 import { EXCEPTION_MODEL, verifyRuleChecksum } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
-import type { SkippedRule } from '../types/result.js';
 import { pendingRule } from '../engine/ruleOutcome.js';
 import type { PendingRule } from '../engine/ruleOutcome.js';
 import type { ModelRegistry } from '../registry/ModelRegistry.js';
@@ -19,12 +18,20 @@ export interface RuleValidationResult {
   /** A rule that cannot be checked in `skip` mode, or whose fault is the rule's own (I1): pending. */
   readonly pending: readonly PendingRule[];
   /**
-   * Params a model refused or a `validateParams` that broke its contract. Until 9M1 sub-PR 3
-   * (R18) these are still exclusions.
+   * The rules whose params a registered model refused, or whose `validateParams` broke its
+   * contract, by `id@version` (R18). They stay valid: the fault is an after-condition cause, held
+   * against the rule only if its condition holds.
    */
-  readonly invalid: readonly SkippedRule[];
+  readonly paramsFaults: ReadonlyMap<string, ParamsFault>;
   /** For a rule a hook added only: any fault, in either mode, with its text. */
   readonly refused: ReadonlyArray<{ readonly rule: Rule; readonly detail: string }>;
+}
+
+/** Why a model's params check failed: its cause and the texts of the pending rule it becomes. */
+export interface ParamsFault {
+  readonly cause: 'INVALID_PARAMS' | 'MODEL_ERROR';
+  readonly detail: string;
+  readonly proofDetail: string;
 }
 
 /** What one check says of one rule. */
@@ -32,7 +39,7 @@ type Check =
   | { readonly kind: 'ok' }
   | { readonly kind: 'pending'; readonly detail: string; readonly proofDetail: string }
   | { readonly kind: 'refuse'; readonly detail: string; readonly reasons: readonly string[] }
-  | { readonly kind: 'skipped'; readonly skipped: SkippedRule };
+  | { readonly kind: 'params'; readonly fault: ParamsFault };
 
 /** An output name as D-4 writes it: no leading `$`, no `.`, at most one `:`. */
 function isOutputName(name: unknown): boolean {
@@ -79,14 +86,20 @@ export class RuleValidator {
   validate(rules: ReadonlyArray<Rule>, pointers = true): RuleValidationResult {
     const valid: Rule[] = [];
     const pending: PendingRule[] = [];
-    const invalid: SkippedRule[] = [];
+    const paramsFaults = new Map<string, ParamsFault>();
     const refused: Array<{ rule: Rule; detail: string }> = [];
 
     for (const [slot, rule] of rules.entries()) {
       const check = this.checkRule(rule, pointers ? `rules/${slot}` : undefined);
       if (check.kind === 'ok') valid.push(rule);
-      else if (check.kind === 'skipped') invalid.push(check.skipped);
-      else if (!pointers) refused.push({ rule, detail: check.detail });
+      else if (check.kind === 'params') {
+        // A rule a hook added is held to its params at once; a given rule carries the fault.
+        if (!pointers) refused.push({ rule, detail: check.fault.detail });
+        else {
+          valid.push(rule);
+          paramsFaults.set(ruleLabel(rule), check.fault);
+        }
+      } else if (!pointers) refused.push({ rule, detail: check.detail });
       else if (check.kind === 'refuse') throw new ValidationError(check.detail, [...check.reasons]);
       else {
         pending.push(
@@ -101,7 +114,7 @@ export class RuleValidator {
       }
     }
 
-    return { valid, pending, invalid, refused };
+    return { valid, pending, paramsFaults, refused };
   }
 
   /**
@@ -203,11 +216,10 @@ export class RuleValidator {
       );
       if (verdict.kind === 'error') {
         return {
-          kind: 'skipped',
-          skipped: {
-            rule,
-            reason: 'MODEL_ERROR',
-            detail: verdict.detail,
+          kind: 'params',
+          fault: {
+            cause: 'MODEL_ERROR',
+            detail: `MODEL_ERROR: ${verdict.detail}`,
             proofDetail: `MODEL_ERROR: model ${rule.model} of ${label} broke its contract in validateParams`,
           },
         };
@@ -216,11 +228,10 @@ export class RuleValidator {
         const errors = verdict.errors === '' ? 'the model gave no error' : verdict.errors;
         const detail = `Invalid params for rule ${label} (model ${rule.model}): ${errors}`;
         return {
-          kind: 'skipped',
-          skipped: {
-            rule,
-            reason: 'INVALID_PARAMS',
-            detail,
+          kind: 'params',
+          fault: {
+            cause: 'INVALID_PARAMS',
+            detail: `INVALID_PARAMS: ${detail}`,
             proofDetail: `INVALID_PARAMS: model ${rule.model} refused the params of ${label}`,
           },
         };

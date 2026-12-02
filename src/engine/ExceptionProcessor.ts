@@ -16,6 +16,9 @@ import type {
 } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
 import type { SkippedRule } from '../types/result.js';
+import { pendingRule } from './ruleOutcome.js';
+import type { PendingRule } from './ruleOutcome.js';
+import type { ParamsFault } from '../security/RuleValidator.js';
 import type { ModelRegistry } from '../registry/ModelRegistry.js';
 import { UnexpectedEngineError } from '../errors/UnexpectedEngineError.js';
 import { ExceptionPrecedenceError } from '../errors/ExceptionPrecedenceError.js';
@@ -87,6 +90,24 @@ export interface ExceptionResult {
    * no breakdown item and no trace step (R5, ruling 12).
    */
   readonly firedCarriers: Rule[];
+  /**
+   * The rules that cannot be computed: a carrier whose short-circuit does not match its output
+   * (R33), a rule whose params a model refused (R18), a substitution that cannot apply (R31, M4).
+   * They are in neither `rules` nor `skipped`.
+   */
+  readonly pending: PendingRule[];
+  /**
+   * The outputs a pending carrier's short-circuit names whose declaration is known: undetermined,
+   * with that carrier as the pending feeder (R33).
+   */
+  readonly pendingOutputs: PendingOutput[];
+}
+
+/** An output made undetermined by a pending carrier's short-circuit. */
+export interface PendingOutput {
+  readonly output: string;
+  readonly carrier: Rule;
+  readonly declaration: OutputDeclaration;
 }
 
 /** A rule whose exceptions fire, with the static targets of each of them. */
@@ -144,12 +165,19 @@ export class ExceptionProcessor {
     private readonly crossing: Crossing = defaultCrossing(),
   ) {}
 
-  apply(rules: ReadonlyArray<Rule>, mode: 'throw' | 'first'): ExceptionResult {
+  apply(
+    rules: ReadonlyArray<Rule>,
+    mode: 'throw' | 'first',
+    paramsFaults: ReadonlyMap<string, ParamsFault> = new Map(),
+  ): ExceptionResult {
     const ordered = [...rules].sort(compareByPriorityThenIdentity);
     /** Exclusions decided during the pass: INHIBITED, RULE_CONFLICT, OUTPUT_MISMATCH. */
     const excluded = new Map<Rule, SkippedRule>();
     const inhibitedBy = new Map<Rule, { carrier: Rule; index: number }>();
     const fired: Carrier[] = [];
+    /** The rules that cannot be computed, with the texts of their pending entry. */
+    const pending = new Map<Rule, PendingRule>();
+    const pendingOutputs: PendingOutput[] = [];
     const claims = new Map<
       string,
       { carrier: Rule; index: number; exception: ShortCircuitException }
@@ -161,12 +189,26 @@ export class ExceptionProcessor {
 
       const mismatch = this.findOutputMismatch(rule, exceptions, ordered);
       if (mismatch !== undefined) {
-        excluded.set(rule, {
+        // The carrier fires none of its exceptions and cannot be computed: it is pending, and the
+        // output it names is undetermined when its declaration is known (R33).
+        const at = `short-circuit of ${ruleLabel(rule)} on output ${mismatch.output}`;
+        pending.set(
           rule,
-          reason: 'OUTPUT_MISMATCH',
-          detail: mismatch,
-          proofDetail: `OUTPUT_MISMATCH: ${ruleLabel(rule)} declares an exception output that differs from the rules it targets`,
-        });
+          pendingRule({
+            rule,
+            reason: 'ERROR',
+            detail: `OUTPUT_MISMATCH: ${at}: ${mismatch.why}`,
+            proofDetail: `OUTPUT_MISMATCH: ${at} does not match its declaration`,
+            missing: [],
+          }),
+        );
+        if (mismatch.declaration !== undefined) {
+          pendingOutputs.push({
+            output: mismatch.output,
+            carrier: rule,
+            declaration: mismatch.declaration,
+          });
+        }
         continue;
       }
 
@@ -269,7 +311,7 @@ export class ExceptionProcessor {
     const substitutedBy = new Map<string, Rule[]>();
     const kept: Rule[] = [];
     for (const target of ordered) {
-      if (final.has(target) || target.model === EXCEPTION_MODEL) continue;
+      if (final.has(target) || pending.has(target) || target.model === EXCEPTION_MODEL) continue;
       const patches: { carrier: Rule; index: number; exception: Substitute }[] = [];
       for (const { rule, exceptions, targets } of [...fired].reverse()) {
         exceptions.forEach((exception, index) => {
@@ -279,6 +321,22 @@ export class ExceptionProcessor {
         });
       }
       if (patches.length === 0) {
+        // Params a model refused are held against the rule only now, after its condition held
+        // (R18): it still fired its exceptions, its own computation is pending.
+        const fault = paramsFaults.get(ruleLabel(target));
+        if (fault !== undefined) {
+          pending.set(
+            target,
+            pendingRule({
+              rule: target,
+              reason: 'ERROR',
+              detail: fault.detail,
+              proofDetail: fault.proofDetail,
+              missing: [],
+            }),
+          );
+          continue;
+        }
         kept.push(target);
         continue;
       }
@@ -286,24 +344,42 @@ export class ExceptionProcessor {
         const key = `${fired.findIndex((c) => c.rule === carrier)}:${index}`;
         substitutedBy.set(key, [...(substitutedBy.get(key) ?? []), target]);
       }
+      const by = [...new Set(patches.map((p) => ruleLabel(p.carrier)))].join(', ');
+      // A substitution merges into an object: any other params cannot be merged (M4).
+      if (!isPlainObject(target.params)) {
+        pending.set(
+          target,
+          pendingRule({
+            rule: target,
+            reason: 'ERROR',
+            detail: 'INVALID_PARAMS: params are not an object',
+            proofDetail: `INVALID_PARAMS: params of ${ruleLabel(target)} are not an object, substituted by ${by}`,
+            missing: [],
+          }),
+        );
+        continue;
+      }
       const params = patches.reduce<unknown>(
         (merged, { exception }) => deepMerge(merged, exception.params),
         target.params,
       );
       const refusal = this.refuseParams(target, params);
       if (refusal !== undefined) {
-        const by = [...new Set(patches.map((p) => ruleLabel(p.carrier)))].join(', ');
         // The proof text names the model, the rules and the cause, never the model's words (D-40).
         const proofDetail =
-          refusal.reason === 'INVALID_PARAMS'
+          refusal.cause === 'INVALID_PARAMS'
             ? `INVALID_PARAMS: model ${target.model} refused the params of ${ruleLabel(target)} after substitution by ${by}`
             : `MODEL_ERROR: model ${target.model} of ${ruleLabel(target)} broke its contract in validateParams after substitution by ${by}`;
-        final.set(target, {
-          rule: target,
-          reason: refusal.reason,
-          detail: `after substitution by ${by}: ${refusal.detail}`,
-          proofDetail,
-        });
+        pending.set(
+          target,
+          pendingRule({
+            rule: target,
+            reason: 'ERROR',
+            detail: `${refusal.cause}: after substitution by ${by}: ${refusal.detail}`,
+            proofDetail,
+            missing: [],
+          }),
+        );
         continue;
       }
       kept.push({ ...target, params });
@@ -343,7 +419,10 @@ export class ExceptionProcessor {
       }),
       shortCircuits,
       applied,
-      firedCarriers: fired.map((carrier) => carrier.rule),
+      // A carrier that fired but cannot be computed (R18) is pending, in no other list.
+      firedCarriers: fired.map((carrier) => carrier.rule).filter((rule) => !pending.has(rule)),
+      pending: [...pending.values()].sort((a, b) => compareByPriorityThenIdentity(a.rule, b.rule)),
+      pendingOutputs,
     };
   }
 
@@ -380,25 +459,33 @@ export class ExceptionProcessor {
     return tie.map((c) => c.rule);
   }
 
-  /** The detail of the first short-circuit of `rule` that its output's declarations refuse. */
+  /**
+   * The first short-circuit of `rule` that its output's declarations refuse: the output, why, and
+   * the declaration when exactly one is known.
+   */
   private findOutputMismatch(
     rule: Rule,
     exceptions: readonly RuleException[],
     ordered: readonly Rule[],
-  ): string | undefined {
+  ): { output: string; why: string; declaration: OutputDeclaration | undefined } | undefined {
     for (const exception of exceptions) {
       if (exception.kind !== 'shortCircuit') continue;
       const { output, value } = exception;
-      const at = `shortCircuit of ${ruleLabel(rule)} on output ${output}`;
       const declarations = this.declarationsOf(output, ordered);
       const [declaration] = declarations;
-      if (declaration === undefined) return `${at}: no rule in play declares output ${output}`;
+      if (declaration === undefined) {
+        return { output, why: `no rule in play declares ${output}`, declaration: undefined };
+      }
       if (declarations.length > 1) {
         const described = declarations.map(describeDeclaration).sort();
-        return `${at}: the rules feeding it declare it differently (${described.join(', ')})`;
+        return {
+          output,
+          why: `rules in play declare ${output} differently: ${described.join(', ')}`,
+          declaration: undefined,
+        };
       }
       if (readOutputValue(value, declaration) === undefined) {
-        return `${at}: ${describeMismatch(value, declaration)}`;
+        return { output, why: describeMismatch(value, declaration), declaration };
       }
     }
     return undefined;
@@ -451,15 +538,15 @@ export class ExceptionProcessor {
   private refuseParams(
     rule: Rule,
     params: unknown,
-  ): { reason: 'INVALID_PARAMS' | 'MODEL_ERROR'; detail: string } | undefined {
+  ): { cause: 'INVALID_PARAMS' | 'MODEL_ERROR'; detail: string } | undefined {
     if (!this.models.has(rule.model)) return undefined;
     const model = this.models.get(rule.model);
     // The result crosses the boundary once, through the one reader (see `askValidateParams`).
     const verdict = askValidateParams(model, params, this.crossing, UnexpectedEngineError.foreign);
     if (verdict.kind === 'valid') return undefined;
-    if (verdict.kind === 'error') return { reason: 'MODEL_ERROR', detail: verdict.detail };
+    if (verdict.kind === 'error') return { cause: 'MODEL_ERROR', detail: verdict.detail };
     return {
-      reason: 'INVALID_PARAMS',
+      cause: 'INVALID_PARAMS',
       detail: verdict.errors === '' ? `params refused by model ${model.name}` : verdict.errors,
     };
   }

@@ -616,7 +616,11 @@ describe('MC4: a hostile native promise or Date, wrapped, comes out nowhere', ()
         makeInput(),
       );
       expect(result.appliedRules).toEqual([]);
-      expect(result.skippedRules.map((skip) => skip.rule.id)).toEqual(['n']);
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules.map((pending) => pending.rule.id)).toEqual(['n']);
+      expect(result.pendingRules[0]?.reason).toBe('ERROR');
+      expect(result.pendingRules[0]?.detail).toMatch(/^OUTPUT_MISMATCH: /);
+      expect(result.value).toBeUndefined();
       // (the engine's own `timestamp` is the one Date a result holds)
       assertPlain({ ...result, timestamp: undefined }, 'result');
     });

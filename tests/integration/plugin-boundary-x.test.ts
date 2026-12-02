@@ -208,8 +208,10 @@ describe('X2: the text of a skip is read through the reader', () => {
     };
     const engine = build([regModel(wordy)], { limits: { maxStringLength: 10_000 } });
     const result = await engine.evaluate([makeRule({ id: 'w', model: 'wordy' })], makeInput());
-    const detail = result.skippedRules[0]?.detail ?? '';
-    expect(result.skippedRules[0]?.reason).toBe('INVALID_PARAMS');
+    const detail = result.pendingRules[0]?.detail ?? '';
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(detail).toMatch(/^INVALID_PARAMS: /);
     expect(detail.length).toBeLessThan(1300);
     expect(detail).toContain('... [clipped]');
   });
@@ -244,7 +246,9 @@ describe('X3: the result of validateParams crosses through the reader', () => {
       makeInput(),
     );
     // `errors` is not a list: a malformed result, that rule is excluded, nothing is thrown.
-    expect(result.skippedRules[0]?.reason).toBe('MODEL_ERROR');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toMatch(/^MODEL_ERROR: /);
   });
 
   it('Xb: a getter that throws a forged error reaches the caller as a copy', async () => {
@@ -280,7 +284,9 @@ describe('X3: the result of validateParams crosses through the reader', () => {
       makeInput(),
     );
     expect(reads).toBe(1);
-    expect(result.skippedRules[0]?.detail).toContain('first read');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.detail).toMatch(/^INVALID_PARAMS: /);
+    expect(result.pendingRules[0]?.detail).toContain('first read');
   });
 
   it('Xb3: a valid that is not a boolean is not "valid"', async () => {
@@ -289,9 +295,11 @@ describe('X3: the result of validateParams crosses through the reader', () => {
       [makeRule({ id: 'a', model: 'vp' })],
       makeInput(),
     );
-    expect(result.value).toBe(0);
-    expect(result.skippedRules[0]?.reason).toBe('MODEL_ERROR');
-    expect(result.skippedRules[0]?.detail).toContain('"valid" is not true or false');
+    expect(result.value).toBeUndefined();
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toMatch(/^MODEL_ERROR: /);
+    expect(result.pendingRules[0]?.detail).toContain('"valid" is not true or false');
   });
 
   it('a result with an unknown key, or that is not an object, is refused by name', async () => {
@@ -301,7 +309,9 @@ describe('X3: the result of validateParams crosses through the reader', () => {
         [makeRule({ id: 'a', model: 'vp' })],
         makeInput({ requestId: `r-${JSON.stringify(bad)}` }),
       );
-      expect(result.skippedRules[0]?.reason, JSON.stringify(bad)).toBe('MODEL_ERROR');
+      expect(result.skippedRules, JSON.stringify(bad)).toEqual([]);
+      expect(result.pendingRules[0]?.reason, JSON.stringify(bad)).toBe('ERROR');
+      expect(result.pendingRules[0]?.detail, JSON.stringify(bad)).toMatch(/^MODEL_ERROR: /);
     }
   });
 
@@ -339,7 +349,10 @@ describe('X3: the result of validateParams crosses through the reader', () => {
       [makeRule({ id: 'vp', model: 'vp', params: { y: 0 } }), substitute],
       makeInput(),
     );
-    expect(result.skippedRules.find((s) => s.rule.id === 'vp')?.reason).toBe('MODEL_ERROR');
+    expect(result.skippedRules).toEqual([]);
+    const pending = result.pendingRules.find((s) => s.rule.id === 'vp');
+    expect(pending?.reason).toBe('ERROR');
+    expect(pending?.detail).toMatch(/^MODEL_ERROR: /);
   });
 });
 
