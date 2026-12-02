@@ -172,12 +172,4 @@ export interface EvaluationResult {
  * and its `fromStore`. Derived from `EvaluationResult`, so every other member stays in sync; Task
  * 10 deletes this alias and the engine returns `EvaluationResult`.
  */
-export type UnsealedResult = Omit<
-  EvaluationResult,
-  'proof' | 'fromStore' | 'pendingRules' | 'readsUndeclared'
-> &
-  /**
-   * In this stacked change the engine does not fill the two lists yet (`PPEEngine.ts` is not
-   * touched until the hand-back): they are optional here and required on `EvaluationResult`.
-   */
-  Partial<Pick<EvaluationResult, 'pendingRules' | 'readsUndeclared'>>;
+export type UnsealedResult = Omit<EvaluationResult, 'proof' | 'fromStore'>;

@@ -1,3 +1,4 @@
+import { charsOfOutcomes } from './ruleOutcome.js';
 import { canonicalize } from '@run-iq/spec';
 import type { JsonValue } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
@@ -396,8 +397,10 @@ export class PPEEngine {
     inputChars: number,
     steps: number,
     pluginChars: number,
+    /** The engine's own text of the outcomes (R47): the `proofDetail` of every skip and pending rule. */
+    outcomeChars = 0,
   ): void {
-    let chars = inputChars * (1 + steps) + pluginChars;
+    let chars = inputChars * (1 + steps) + pluginChars + outcomeChars;
     for (const rule of rules) chars += charsOfRule(rule);
     if (chars > this.#limits.maxRecordLength) {
       throw raiseLimit('maxRecordLength', this.#limits.maxRecordLength, chars);
@@ -630,6 +633,10 @@ export class PPEEngine {
       breakdown: pipelineResult.breakdown,
       appliedRules: pipelineResult.applied,
       skippedRules,
+      // 9M1 (R4): the engine writes no pending rule and no undeclared read yet (sub-PR 2 and 4); the
+      // lists are always there, frozen, so that `afterEvaluate` cannot add to them.
+      pendingRules: Object.freeze([]),
+      readsUndeclared: Object.freeze([]),
       trace,
       diagnostics: [...filterResult.diagnostics, ...hookDiagnostics],
       missingFacts: filterResult.missingFacts,
@@ -671,7 +678,13 @@ export class PPEEngine {
       }
     }
 
-    this.#assertRecordRoom(currentRules, currentInputChars, trace.steps.length, budget.recordChars);
+    this.#assertRecordRoom(
+      currentRules,
+      currentInputChars,
+      trace.steps.length,
+      budget.recordChars,
+      charsOfOutcomes(result.skippedRules, result.pendingRules),
+    );
 
     // Step 10: Snapshot — use the rules that actually executed (post-plugin)
     const snapshot = SnapshotSerializer.serialize(
