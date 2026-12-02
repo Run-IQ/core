@@ -1,5 +1,6 @@
 import { types } from 'node:util';
 import { parsePointer } from '@run-iq/spec';
+import { handleThrown } from '../utils/reflect.js';
 
 /**
  * What a model returns from `calculate` when it cannot compute for want of facts: the rule is
@@ -20,7 +21,9 @@ function isPointer(value: unknown): boolean {
   if (typeof value !== 'string' || value === '') return false;
   try {
     return !parsePointer(value).includes('-');
-  } catch {
+  } catch (error) {
+    // Handled first, as every catch of the engine does (MR2): a thrown rejected promise.
+    handleThrown(error);
     return false;
   }
 }
@@ -56,14 +59,15 @@ export function undetermined(missing: readonly string[], reason?: string): Undet
 }
 
 /** True only for an object with the engine's marker as an own data property equal to `true`. Never throws. */
-export function isUndetermined(value: unknown): value is UndeterminedResult {
+export const isUndetermined = (value: unknown): value is UndeterminedResult => {
   try {
     if (typeof value !== 'object' || value === null) return false;
     // A Proxy is told without running a trap, and is never the engine's own marker.
     if (types.isProxy(value)) return false;
     const descriptor = Object.getOwnPropertyDescriptor(value, UNDETERMINED);
     return descriptor !== undefined && 'value' in descriptor && descriptor.value === true;
-  } catch {
+  } catch (error) {
+    handleThrown(error);
     return false;
   }
-}
+};
