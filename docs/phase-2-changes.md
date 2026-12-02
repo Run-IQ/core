@@ -29,11 +29,9 @@ strings and write-trapping views, never a `Date` object.
 
 ## 9M1, sub-PR 1: outcome types and texts
 
-- **Removed, no backward compatibility (ruling 22):** the skip reason `CONDITION_TIMEOUT` is gone from
-  `SkipReason`. `DSLTimeoutError` goes with it, in the hand-back change (see below): its class and
-  its export are still there while the 9L inventory tests that list every exported class are not
-  touched. `timeout.dsl` is measured and reported as a pending `ERROR` with the cause `TIMEOUT` in
-  sub-PR 2.
+- **Removed, no backward compatibility (ruling 22):** the skip reason `CONDITION_TIMEOUT` and the error
+  class `DSLTimeoutError` (its file, its two exports, its entries in the tests). `timeout.dsl` is
+  measured and reported as a pending `ERROR` with the cause `TIMEOUT` in sub-PR 2.
 - **Deprecated for plugins:** `DSL_ERROR`, `DSL_NOT_FOUND`, `INVALID_PARAMS`, `CHECKSUM_MISMATCH`,
   `INVALID_RULE`, `OUTPUT_MISMATCH` and `MODEL_ERROR` stay in `SkipReason` and are marked
   `@deprecated`: core reports each as a pending `ERROR` from sub-PR 2 on. A plugin skips with

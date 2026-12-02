@@ -57,7 +57,6 @@ export {
   ModelNotFoundError,
   DSLNotFoundError,
   SnapshotFailureError,
-  DSLTimeoutError,
   DSLEvaluationError,
   PipelineTimeoutError,
   HookTimeoutError,

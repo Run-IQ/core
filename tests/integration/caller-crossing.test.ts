@@ -66,7 +66,6 @@ const VALID: Record<string, unknown[]> = {
   ModelNotFoundError: ['m'],
   DSLNotFoundError: ['d'],
   SnapshotFailureError: [new Error('x'), 'save'],
-  DSLTimeoutError: ['d', 5],
   DSLEvaluationError: ['d', new Error('x')],
   PipelineTimeoutError: [5],
   ValidationError: ['bad', ['a']],

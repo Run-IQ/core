@@ -423,7 +423,7 @@ describe('AK3, AK4: the error constructors copy their lists and bound every text
     for (const make of [
       () => new errors.PluginHookError('p', 'nothook' as never, new Error('x')),
       () => new errors.SnapshotFailureError(new Error('x'), 'bogus' as never),
-      () => new errors.DSLTimeoutError('d', NaN),
+      () => new errors.PipelineTimeoutError(NaN),
       () => new errors.HookTimeoutError('p', 'onError' as never, 5),
       () => new errors.EngineLimitError('nonsense' as never, 1, 2),
       () => new errors.PipelineTimeoutError(Infinity),

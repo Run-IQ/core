@@ -17,7 +17,6 @@ const SAMPLES: Record<string, () => errors.PPEError> = {
   ModelNotFoundError: () => new errors.ModelNotFoundError('m'),
   DSLNotFoundError: () => new errors.DSLNotFoundError('d'),
   SnapshotFailureError: () => new errors.SnapshotFailureError(new Error('store down'), 'save'),
-  DSLTimeoutError: () => new errors.DSLTimeoutError('d', 5),
   DSLEvaluationError: () => new errors.DSLEvaluationError('d', new Error('x')),
   PipelineTimeoutError: () => new errors.PipelineTimeoutError(5),
   ValidationError: () => nested,

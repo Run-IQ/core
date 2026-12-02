@@ -32,7 +32,7 @@ export class PluginSandbox {
    * Runs a DSL evaluator, whose contract is synchronous: the engine does not wait for it (a
    * promise it returns is a breach of the port, handled there) and no timer can interrupt it. The
    * answer comes back in a box (`{ answer }`): a promise resolved with a value a plugin made would
-   * read its `then`, outside the port. Whatever it throws, a `DSLTimeoutError` a plugin built
+   * read its `then`, outside the port. Whatever it throws, an engine error a plugin built
    * included, is a failure of the evaluator.
    */
   async runDSL(
