@@ -1,19 +1,45 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { ERROR_CAUSES } from '@run-iq/spec';
+import { ERROR_CAUSES, EXCEPTION_MODEL } from '@run-iq/spec';
 import { PPEEngine } from '../../src/engine/PPEEngine.js';
 import type { PPEEngineConfig } from '../../src/engine/PPEEngine.js';
 import type { DSLEvaluator } from '../../src/types/dsl.js';
+import type { CalculationModel } from '../../src/types/model.js';
 import { makeRule, makeInput, StubModel } from '../helpers.js';
 
-// 9M1 R50: one case per ERROR cause 9M1 can produce. Each asserts together that the rule is pending
-// ERROR with the cause first in `detail` and `proofDetail`, that it is in no other list, that the
-// output it feeds is undetermined without a value, and that `result.value` is undefined.
+// 9M1 R50, MC2 and MC5: the error matrix. One case for each way the engine can make a rule pending
+// `ERROR`, each asserting together that the rule is pending with the cause first in `detail` and
+// `proofDetail`, that it is in no other list, that the output it feeds is undetermined without a
+// value, and that `result.value` is undefined when that output is `value`. The same matrix runs
+// again with a distinctive value in every field of the input, and no `proofDetail` may hold it.
 
-const PRODUCED = ['DSL_ERROR', 'TIMEOUT', 'DSL_NOT_FOUND', 'CHECKSUM_MISMATCH', 'INVALID_RULE'];
+const SECRET = 'Zx9-secret-value';
+
+type Out = {
+  pendingRules: Array<{
+    rule: { id: string };
+    reason: string;
+    detail: string;
+    proofDetail: string;
+  }>;
+  skippedRules: Array<{ rule: { id: string } }>;
+  appliedRules: Array<{ id: string }>;
+  outputs: Record<string, Record<string, unknown>>;
+  value: number | undefined;
+};
+
+/** The causes this task produces, each with the cases that show it. */
+const PRODUCED = [
+  'DSL_ERROR',
+  'TIMEOUT',
+  'DSL_NOT_FOUND',
+  'INVALID_PARAMS',
+  'CHECKSUM_MISMATCH',
+  'INVALID_RULE',
+  'MODEL_ERROR',
+  'OUTPUT_MISMATCH',
+];
+/** The causes spec lists that nothing produces yet, with the task that will. */
 const LATER: Record<string, string> = {
-  INVALID_PARAMS: '9M1 sub-PR 3',
-  MODEL_ERROR: '9M1 sub-PR 3',
-  OUTPUT_MISMATCH: '9M1 sub-PR 3',
   NOT_A_COLLECTION: '9N',
   TEMPORAL_OVERLAP: '9N',
   INVALID_ORDER_VALUE: '9N',
@@ -22,110 +48,275 @@ const LATER: Record<string, string> = {
   FUEL_EXHAUSTED: '12A',
 };
 
-const dsl = (name: string, evaluate: () => unknown, reads?: string[]): DSLEvaluator => ({
+const declaring = <T extends object>(model: T): T =>
+  Object.assign(model, { listVariables: () => [] as string[] });
+const dsl = (name: string, evaluate: () => unknown, reads: string[] = []): DSLEvaluator => ({
   dsl: name,
   version: '1.0.0',
   evaluate: evaluate as never,
-  ...(reads ? { listVariables: () => reads } : {}),
+  listVariables: () => reads,
 });
-const engine = (dsls: DSLEvaluator[], extra: Partial<PPEEngineConfig> = {}): PPEEngine =>
+const build = (
+  models: CalculationModel[],
+  dsls: DSLEvaluator[] = [],
+  extra: Partial<PPEEngineConfig> = {},
+): PPEEngine =>
   new PPEEngine({
     plugins: [
       {
         name: 'h',
         version: '1.0.0',
-        onInit: (c) => c.modelRegistry.register(new StubModel('m', 5)),
-      },
+        onInit: (c: { modelRegistry: { register(m: unknown): void } }) => {
+          for (const m of models) c.modelRegistry.register(m);
+        },
+      } as never,
     ],
     dsls,
     strict: false,
     ...extra,
   });
 const cond = (name: string): { dsl: string; value: object } => ({ dsl: name, value: {} });
+const stub = (): CalculationModel => declaring(new StubModel('m', 5)) as CalculationModel;
+
+/** The input of a case: with `secret`, every field of it holds the distinctive value. */
+const inputOf = (secret: boolean) =>
+  secret
+    ? makeInput({
+        data: { [SECRET]: SECRET, amount: SECRET, list: [SECRET], nested: { [SECRET]: SECRET } },
+        meta: { tenantId: SECRET, tags: [SECRET], dimensions: { country: SECRET } },
+      })
+    : makeInput();
+
+interface Case {
+  readonly cause: string;
+  readonly name: string;
+  /** The output expected undetermined, or `null` when the fault marks no known output. */
+  readonly fed: string | null;
+  readonly run: (secret: boolean) => Promise<unknown>;
+}
+
+const slow = (ms: number): void => {
+  vi.advanceTimersByTime(ms);
+};
+
+const CASES: Case[] = [
+  {
+    cause: 'DSL_ERROR',
+    name: 'a DSL that throws',
+    fed: 'value',
+    run: (secret) =>
+      build(
+        [stub()],
+        [
+          dsl('d', () => {
+            throw new Error(`value ${secret ? SECRET : 'x'} is wrong`);
+          }),
+        ],
+      ).evaluate([makeRule({ id: 'R1', model: 'm', condition: cond('d') })], inputOf(secret)),
+  },
+  {
+    cause: 'DSL_ERROR',
+    name: 'a verdict that is not a boolean',
+    fed: 'value',
+    run: (secret) =>
+      build([stub()], [dsl('d', () => 'false')]).evaluate(
+        [makeRule({ id: 'R1', model: 'm', condition: cond('d') })],
+        inputOf(secret),
+      ),
+  },
+  {
+    cause: 'TIMEOUT',
+    name: 'a DSL that answers past timeout.dsl',
+    fed: 'value',
+    run: (secret) => {
+      vi.useFakeTimers({ toFake: ['performance'] });
+      return build(
+        [stub()],
+        [
+          dsl('d', () => {
+            slow(11);
+            return true;
+          }),
+        ],
+        { timeout: { dsl: 10 } },
+      ).evaluate([makeRule({ id: 'R1', model: 'm', condition: cond('d') })], inputOf(secret));
+    },
+  },
+  {
+    cause: 'DSL_NOT_FOUND',
+    name: 'a DSL that is not registered',
+    fed: 'value',
+    run: (secret) =>
+      build([stub()]).evaluate(
+        [makeRule({ id: 'R1', model: 'm', condition: cond('nope') })],
+        inputOf(secret),
+      ),
+  },
+  {
+    cause: 'INVALID_PARAMS',
+    name: 'params the model refuses',
+    fed: 'value',
+    run: (secret) =>
+      build([
+        declaring({
+          name: 'm',
+          version: '1.0.0',
+          validateParams: () => ({ valid: false, errors: [secret ? SECRET : 'bad'] }),
+          calculate: () => 5,
+        }) as CalculationModel,
+      ]).evaluate([makeRule({ id: 'R1', model: 'm', params: { a: 1 } })], inputOf(secret)),
+  },
+  {
+    cause: 'CHECKSUM_MISMATCH',
+    name: 'a rule with a bad checksum in skip mode',
+    fed: 'value',
+    run: (secret) =>
+      build([stub()], [], { onChecksumMismatch: 'skip' }).evaluate(
+        [{ ...makeRule({ id: 'R1', model: 'm' }), checksum: 'x'.repeat(64) }],
+        inputOf(secret),
+      ),
+  },
+  {
+    cause: 'INVALID_RULE',
+    name: 'a rule with an invalid date in skip mode',
+    fed: 'value',
+    run: (secret) =>
+      build([stub()], [], { onChecksumMismatch: 'skip' }).evaluate(
+        [{ ...makeRule({ id: 'R1', model: 'm' }), effectiveFrom: new Date(Number.NaN) }],
+        inputOf(secret),
+      ),
+  },
+  {
+    cause: 'INVALID_RULE',
+    name: 'a condition that reads a variable that is not available',
+    fed: 'value',
+    run: (secret) =>
+      build([stub()], [dsl('d', () => true, ['/$foo'])]).evaluate(
+        [makeRule({ id: 'R1', model: 'm', condition: cond('d') })],
+        inputOf(secret),
+      ),
+  },
+  {
+    cause: 'MODEL_ERROR',
+    name: 'a model that writes into its input',
+    fed: 'value',
+    run: (secret) =>
+      build([
+        declaring({
+          name: 'm',
+          version: '1.0.0',
+          validateParams: () => ({ valid: true }),
+          calculate: (_i: unknown, _r: unknown, params: unknown) => {
+            (params as Record<string, unknown>)['rate'] = secret ? SECRET : 0;
+            return 5;
+          },
+        }) as CalculationModel,
+      ]).evaluate([makeRule({ id: 'R1', model: 'm', params: { rate: 1 } })], inputOf(secret)),
+  },
+  {
+    cause: 'OUTPUT_MISMATCH',
+    name: 'a model that returns NaN',
+    fed: 'value',
+    run: (secret) =>
+      build([
+        declaring({
+          name: 'm',
+          version: '1.0.0',
+          validateParams: () => ({ valid: true }),
+          calculate: () => Number.NaN,
+        }) as CalculationModel,
+      ]).evaluate([makeRule({ id: 'R1', model: 'm' })], inputOf(secret)),
+  },
+  {
+    cause: 'OUTPUT_MISMATCH',
+    name: 'a value feeder whose model declares a string',
+    fed: 'value',
+    run: (secret) =>
+      build([
+        declaring({
+          name: 'm',
+          version: '1.0.0',
+          output: { type: 'string', combine: 'highestPriority' },
+          validateParams: () => ({ valid: true }),
+          calculate: () => (secret ? SECRET : 'a'),
+        }) as unknown as CalculationModel,
+      ]).evaluate([makeRule({ id: 'R1', model: 'm' })], inputOf(secret)),
+  },
+  {
+    cause: 'OUTPUT_MISMATCH',
+    name: 'a short-circuit that nothing declares',
+    fed: null,
+    run: (secret) =>
+      build([stub()]).evaluate(
+        [
+          makeRule({
+            id: 'R1',
+            model: EXCEPTION_MODEL,
+            priority: 2000,
+            exceptions: [{ kind: 'shortCircuit', output: 'w', value: secret ? SECRET : 1 }],
+          } as never),
+          makeRule({ id: 'R2', model: 'm' }),
+        ],
+        inputOf(secret),
+      ),
+  },
+];
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-const cases: Array<[string, () => Promise<unknown>]> = [
-  [
-    'DSL_ERROR',
-    () =>
-      engine([
-        dsl('d', () => {
-          throw new Error('boom');
-        }),
-      ]).evaluate([makeRule({ id: 'R1', model: 'm', condition: cond('d') })], makeInput()),
-  ],
-  [
-    'TIMEOUT',
-    () => {
-      vi.useFakeTimers({ toFake: ['performance'] });
-      return engine(
-        [
-          dsl('d', () => {
-            vi.advanceTimersByTime(11);
-            return true;
-          }),
-        ],
-        { timeout: { dsl: 10 } },
-      ).evaluate([makeRule({ id: 'R1', model: 'm', condition: cond('d') })], makeInput());
-    },
-  ],
-  [
-    'DSL_NOT_FOUND',
-    () =>
-      engine([]).evaluate(
-        [makeRule({ id: 'R1', model: 'm', condition: cond('nope') })],
-        makeInput(),
-      ),
-  ],
-  [
-    'CHECKSUM_MISMATCH',
-    () =>
-      engine([], { onChecksumMismatch: 'skip' }).evaluate(
-        [{ ...makeRule({ id: 'R1', model: 'm' }), checksum: 'x'.repeat(64) }],
-        makeInput(),
-      ),
-  ],
-  [
-    'INVALID_RULE',
-    () =>
-      engine([dsl('d', () => true, ['/$foo'])]).evaluate(
-        [makeRule({ id: 'R1', model: 'm', condition: cond('d') })],
-        makeInput(),
-      ),
-  ],
-];
-
 describe('R50: an ERROR cause is never a false condition', () => {
-  it.each(cases)('%s', async (cause, go) => {
-    const result = (await go()) as {
-      pendingRules: Array<{
-        reason: string;
-        detail: string;
-        proofDetail: string;
-        rule: { id: string };
-      }>;
-      skippedRules: unknown[];
-      appliedRules: unknown[];
-      outputs: Record<string, Record<string, unknown>>;
-      value: number | undefined;
-    };
-    expect(result.pendingRules).toHaveLength(1);
-    expect(result.pendingRules[0]?.reason).toBe('ERROR');
-    expect(result.pendingRules[0]?.detail.startsWith(`${cause}:`)).toBe(true);
-    expect(result.pendingRules[0]?.proofDetail.startsWith(`${cause}:`)).toBe(true);
-    expect(result.skippedRules).toEqual([]);
-    expect(result.appliedRules).toEqual([]);
-    expect(result.outputs['value']).toMatchObject({ status: 'undetermined', pending: ['R1'] });
-    expect(result.outputs['value']).not.toHaveProperty('value');
-    expect(result.value).toBeUndefined();
+  it.each(CASES.map((c) => [`${c.cause}: ${c.name}`, c] as const))('%s', async (_title, c) => {
+    const result = (await c.run(false)) as Out;
+    const entry = result.pendingRules.find((p) => p.rule.id === 'R1');
+    expect(entry, 'the rule is pending').toBeDefined();
+    expect(entry?.reason).toBe('ERROR');
+    expect(entry?.detail.startsWith(`${c.cause}:`)).toBe(true);
+    expect(entry?.proofDetail.startsWith(`${c.cause}:`)).toBe(true);
+    // in no other list
+    expect(result.skippedRules.map((s) => s.rule.id)).not.toContain('R1');
+    expect(result.appliedRules.map((r) => r.id)).not.toContain('R1');
+    if (c.fed !== null) {
+      expect(result.outputs[c.fed]).toMatchObject({ status: 'undetermined' });
+      expect(result.outputs[c.fed]).not.toHaveProperty('value');
+      expect((result.outputs[c.fed] as { pending: string[] }).pending).toContain('R1');
+      if (c.fed === 'value') expect(result.value).toBeUndefined();
+    } else {
+      // no declaration is known: the output is absent and the pending entry is the only trace
+      expect(result.outputs['w']).toBeUndefined();
+    }
   });
+});
 
-  it('every cause of ERROR_CAUSES is produced here or listed with its owning task', () => {
+describe('MC2: every cause of ERROR_CAUSES is produced here or listed with its task', () => {
+  it('fails when spec adds a cause that is in neither list', () => {
     const known = new Set([...PRODUCED, ...Object.keys(LATER)]);
-    expect([...ERROR_CAUSES].filter((c) => !known.has(c))).toEqual([]);
-    expect(cases.map(([c]) => c).sort()).toEqual([...PRODUCED].sort());
+    expect([...ERROR_CAUSES].filter((cause) => !known.has(cause))).toEqual([]);
+    // and nothing is listed that spec does not have
+    expect(
+      [...known].filter((cause) => !(ERROR_CAUSES as readonly string[]).includes(cause)),
+    ).toEqual([]);
+    // every produced cause has a case
+    expect([...new Set(CASES.map((c) => c.cause))].sort()).toEqual([...PRODUCED].sort());
+  });
+});
+
+describe('MC5: no input value in a proof text', () => {
+  it('the whole matrix, run on inputs that hold the distinctive value everywhere', async () => {
+    const texts: string[] = [];
+    for (const c of CASES) {
+      vi.useRealTimers();
+      const result = (await c.run(true)) as Out;
+      for (const entry of result.pendingRules) texts.push(entry.proofDetail);
+      // the skips the engine writes carry no input value either
+      for (const skip of result.skippedRules as unknown as Array<{ proofDetail?: string }>) {
+        if (skip.proofDetail !== undefined) texts.push(skip.proofDetail);
+      }
+    }
+    expect(texts.length).toBeGreaterThanOrEqual(CASES.length);
+    const all = JSON.stringify(texts);
+    expect(all).not.toContain(SECRET);
+    expect(all).not.toContain('Zx9');
   });
 });
