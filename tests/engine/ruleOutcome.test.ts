@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ERROR_CAUSES as specCauses } from '@run-iq/spec';
 import * as core from '../../src/index.js';
+import { charsOfOutcomes } from '../../src/engine/ruleOutcome.js';
 import { PPEEngine } from '../../src/engine/PPEEngine.js';
 import { SnapshotSerializer } from '../../src/snapshot/SnapshotSerializer.js';
 import { makeRule, makeInput, StubModel, InMemorySnapshotAdapter } from '../helpers.js';
@@ -147,5 +148,22 @@ describe('R47: the proofDetail of every skip counts toward the record precheck',
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('R47: charsOfOutcomes weighs skips, pending proofDetail and missing pointers', () => {
+  it('counts the exact serialized length of each text', () => {
+    const rule = makeRule({ id: 'r', model: 'm' });
+    const pending = {
+      rule,
+      reason: 'CONDITION_FAULT',
+      detail: 'ignored',
+      proofDetail: 'abc',
+      missing: ['/a', '/bc'],
+    } as unknown as Parameters<typeof charsOfOutcomes>[1][number];
+    // '"x"' is 3 characters, '"abc"' 5, '"/a"' 4, '"/bc"' 5.
+    expect(charsOfOutcomes([{ proofDetail: 'x' }], [])).toBe(3);
+    expect(charsOfOutcomes([], [pending])).toBe(5 + 4 + 5);
+    expect(charsOfOutcomes([{ proofDetail: 'x' }], [pending])).toBe(3 + 14);
   });
 });
