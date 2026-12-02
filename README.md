@@ -56,7 +56,7 @@ result.breakdown; // [{ ruleId: 'shipping-fee', contribution: 10, modelUsed: 'PE
 
 ## Concepts
 
-- **Rule**: a model name, its params, an optional condition, a priority and a validity period. Each rule carries a SHA-256 `checksum`, computed by `computeRuleChecksum` over the canonical form defined in `@run-iq/spec`. A rule whose checksum does not match its content is skipped.
+- **Rule**: a model name, its params, an optional condition, a priority and a validity period. Each rule carries a SHA-256 `checksum`, computed by `computeRuleChecksum` over the canonical form defined in `@run-iq/spec`. A rule whose checksum does not match its content is refused with a `ValidationError` (or pending, with `onChecksumMismatch: 'skip'`).
 - **Calculation model**: a pure function `(input, rule, params) => number`. Plugins register models.
 - **Plugin**: registers models and can hook into `beforeEvaluate` / `afterEvaluate`.
 - **DSL evaluator**: decides whether a rule's `condition` applies to the input.
@@ -99,7 +99,7 @@ A decision is never returned without the work a plugin was to do. Every hook fai
 8. Run plugin `afterEvaluate` hooks (they cannot change the decision)
 9. Save the snapshot
 
-Rules that are not applied appear in `result.skippedRules` with a reason (`CONDITION_FALSE`, `CHECKSUM_MISMATCH`, `INVALID_RULE`, `INACTIVE_DATE`, ...). `INVALID_RULE` marks a malformed rule whose checksum cannot be verified: an invalid date, `effectiveUntil` not after `effectiveFrom`, an absent or non-string `checksum`, a non-integer `version`. Its `detail` field names the rule (`id@version`) and the reason.
+Rules that are not in force appear in `result.skippedRules` with a reason (`CONDITION_FALSE`, `INACTIVE_DATE`, ...); rules the engine cannot decide or compute appear in `result.pendingRules` (see Rule states). `INVALID_RULE` marks a malformed rule whose checksum cannot be verified: an invalid date, `effectiveUntil` not after `effectiveFrom`, an absent or non-string `checksum`, a non-integer `version`: by default it rejects the evaluation with a `ValidationError`, in `skip` mode it is a pending `ERROR`. Its `detail` field names the rule (`id@version`) and the reason.
 
 ## Options
 
@@ -121,6 +121,50 @@ The options are checked when the engine is built, and read once: only **own, enu
 ## Limits
 
 `DEFAULT_LIMITS` bounds an evaluation. To raise a limit for a case such as G-1, pass it at construction: `new PPEEngine({ plugins, dsls, limits: { maxRules: 200_000 } })` (the other limits keep their defaults; an unknown name, or a value that is not a positive safe integer, is refused). The G-1 figure of D-26 comes from `bench/g1.mjs` (100 000 separate evaluations of 20 rules each, default limits): 1.148 ms per transaction, 114.8 s in all, peak memory 127 MiB, on a 4-core 2.10 GHz cloud virtual machine with Node v20.19.0 (see `docs/phase-2-changes.md`); the single-evaluation form over a collection is measured in Task 9R1. The scale tests below hold the defaults. Passing a limit on the caller's own input or rules throws `EngineLimitError` (`limit`, `max`, `actual`, and the `pointer` when the bound is a place in the data, cut at 1 024 characters on a code point with `... [clipped]`) before anything is evaluated; passing a bound of the whole evaluation in what a hook returned is a `PluginHookError` whose cause is the text of the limit; passing one in what a model, a DSL, `validateParams` or `listVariables` returned is an `EngineLimitError` that names its `source` (`model:<name>`, `dsl:<name>`, `validateParams:<model>`); and a bound of one value (`maxRuleLeaves`, `maxStringLength`) in a model output or DSL verdict makes that rule only pending `ERROR` (`MODEL_ERROR` or `DSL_ERROR`, naming the bound); nothing is truncated. The size limits count nodes: each object key, each list element and each scalar (a list and an empty object count one too), and **a string or a key counts `max(1, ceil(w / 64))` nodes, where `w` is its exact serialized length, each time it is read** (the quotes and every JSON escape count as JSON writes them: `\n` is 2, a control character 6): a string shared by many rules costs what it weighs in each of them. Enforced: `maxRules` (100 000), `maxInputLeaves` (500 000 nodes of the input tree), `maxInputDepth` (128 levels of containers), `maxStringLength` (1 000 000 characters of one string or key, in the input, the `requestId`, a rule and what a hook or a model returns), `maxRuleLeaves` (100 000 nodes of one rule, given, returned by a hook or held in a skip, and of one value a model returns), `maxRuleSetNodes` (2 000 000 nodes of all the rules the caller gives, together), `maxHookLeaves` (400 000: **one budget for everything plugin code hands the engine in one evaluation**: the returns of all the hooks, the input each hook returns, the annotations `afterEvaluate` returns, the details of skips, the outputs of the models, and the text of the results of `validateParams`, of the verdicts of the DSLs, of the answers of `listVariables` and of the errors of the DSLs; the last four count their text only), `maxTraceNodes` (10 000 000: the nodes of the input times the steps of the trace, since each step records the input it was computed on; an input of `maxInputLeaves` nodes is reachable with up to twenty applied rules, and past that this bound decides) and `maxRecordLength` (256 000 000 characters of the serialized record; the strings of the rules and the input, the details of skips and the `meta` and `pluginState` plugins set are weighed against it before anything is cloned, and where the runtime cannot build a string that long the same error is raised, never a raw `RangeError`). The others (`maxInstances`, `maxCollectionLength`, `maxStrata`, `maxSegments`, `maxRecursionDepth`, `maxReferentialNodes`, `maxGroupDepth`) are held for the tasks that need them. For an input bound, `actual` is the first value past the limit (`max + 1`): the walk stops there. The scale tests (`npm run test:heavy`) hold the defaults against a written budget, on the costliest shapes (wide objects of about 48 000 keys, text that JSON escapes), each with at least a quarter of its budget to spare on the reference machine: 100 000 simple rules in under 10 s, with or without plugins; caller rules of `maxRuleSetNodes` wide nodes in under 10 s; a hook return of `maxHookLeaves` wide nodes in under 8 s; an input of 500 000 nodes checked in under 3 s; a rule of 100 000 nodes read and evaluated in under 3 s; and the worst case, with caller rules at `maxRuleSetNodes`, one hook at `maxHookLeaves`, plain and escaped strings at `maxStringLength`, and an input at the size `maxTraceNodes` allows, in under 10 s. A text shared by 2 200 skips, or by 2 200 `validateParams` answers, is refused by name long before memory runs out.
+
+## Rule states
+
+Every rule of an evaluation ends in exactly one of three lists of the result:
+
+- `appliedRules`: the rule is in force and its computation entered the decision (a fired exception carrier is applied too, with no breakdown item).
+- `skippedRules`: the rule is not in force, for a reason that is a fact about it: `INACTIVE_DATE`, `TAG_MISMATCH`, `DIMENSION_MISMATCH`, `CONDITION_FALSE`, `INHIBITED`, `SHORT_CIRCUITED`, `DOMINATED`, `RULE_CONFLICT`, `PLUGIN`. Each has a `detail` for debugging and a `proofDetail` made of labels, names and codes only, never an input value or a plugin's words.
+- `pendingRules`: the engine cannot tell whether the rule is in force, or cannot compute it. Its `reason` is `UNDETERMINED` (a fact is absent: `missing` lists the pointers), `ERROR` (a fault of the rule or of its plugin, the cause first in `detail`), `PENDING_CARRIER` or `PENDING_DOMINANT` (an exception carrier or a dominance group member above it is pending).
+
+An absence or an error never becomes "no". A condition that reads an absent fact is `UNDETERMINED`, not false; a DSL that throws is `ERROR`, not false. The output a pending rule feeds is `undetermined`: it has `status: 'undetermined'`, no `value` key, and `pending` lists the ids of the pending rules that feed it, so `result.value` is `undefined` when the `value` output is undetermined. The causes of `ERROR` (spec's `ERROR_CAUSES`) are `DSL_ERROR`, `TIMEOUT`, `DSL_NOT_FOUND`, `INVALID_PARAMS`, `CHECKSUM_MISMATCH` (in `skip` mode), `INVALID_RULE`, `MODEL_ERROR` and `OUTPUT_MISMATCH`; `NOT_A_COLLECTION`, `TEMPORAL_OVERLAP`, `INVALID_ORDER_VALUE` and `INVALID_GROUP_VALUE` come with 9N, `TZDATA_UNKNOWN` and `FUEL_EXHAUSTED` with 12A.
+
+```ts
+const result = await engine.evaluate(
+  [
+    {
+      id: 'fee',
+      model: 'tax',
+      params: { rate: 0.2 },
+      condition: { dsl: 'jl', value: { '<': [{ var: 'revenue' }, 1000] } } /* ... */,
+    },
+  ],
+  { requestId: 'r1', data: {}, meta: { tenantId: 't1' } },
+);
+result.pendingRules[0]; // { reason: 'UNDETERMINED', missing: ['/revenue'], detail: 'condition reads /revenue, absent', ... }
+result.outputs.value; // { status: 'undetermined', pending: ['fee'], contributors: [], ... } (no `value` key)
+result.value; // undefined
+result.missingFacts; // ['/revenue']
+```
+
+## Conditions in two and three values
+
+A DSL answers in two values (`evaluate` returns exactly `true` or `false`; anything else, a string or `1`, is a pending `DSL_ERROR`, never converted) or in three (`capabilities.threeValued: true` and an `evaluateTruth` that returns `{ value: true | false | 'unknown' }`). The engine never calls `evaluate` for a two-valued DSL when a declared read is absent: the rule is pending `UNDETERMINED` with the absent reads (`evaluate` could read `null < 1000` as true). A three-valued DSL is always asked, with the absent reads known, and `unknown` is pending `UNDETERMINED`. The call is measured with `performance.now()`: an answer after more than `timeout.dsl` (100 ms by default) is discarded and the rule is pending `TIMEOUT`; the call itself cannot be interrupted. A condition or model that declares a read of an engine variable that does not exist (`/$params/x`, `/$item/x`) or an index `-` is pending `INVALID_RULE`; `/$outputs`, `/$bounds` and `/$selected` members are absent until 9N and 9O. Reads are asked once per rule that reaches the condition stage, of the DSL and of the model; a rule whose reads are not declared (no `listVariables`, one that throws, a pointer that is not a pointer) is listed in `readsUndeclared` and is still evaluated. A model may answer `undetermined(['/revenue'], 'why')`: the rule is pending `UNDETERMINED` and `missingFacts` holds `/revenue`.
+
+## Integrity of the rules
+
+`onChecksumMismatch` defaults to `'throw'`: a given rule whose checksum differs from its content, or that is malformed (an invalid date, a non-plain member, an absent checksum), rejects `evaluate` with a `ValidationError` naming the slot and the label (`rules/0 R1@1: checksum does not match its content`), before any hook runs, and nothing is saved. With `'skip'` the rule is pending `ERROR` instead (`CHECKSUM_MISMATCH` or `INVALID_RULE`), is not handed to any hook, and the output it feeds is undetermined. An unreadable `output` field is refused in both modes. A rule a hook adds with a bad checksum fails the evaluation with `PluginHookError` in both.
+
+## Known gaps
+
+- A rule whose reads are not declared (`readsUndeclared`) still has a determined output in this version (9O will cap it).
+- An output with no contribution is absent from `outputs`, except `value` (9O).
+- The guard for pending carriers and dominants is one level deep (9M2 replaces it with the full propagation).
+- Dates in lenient mode use the engine's clock (9P); an absent dimension or an unknown membership is still `DIMENSION_MISMATCH` (9Q).
+- A synchronous DSL or model is measured, not interrupted: a call that never returns blocks the evaluation until phase 3 `sandbox`.
 
 ## Reading facts by JSON pointer
 
