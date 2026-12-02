@@ -5,7 +5,7 @@ import { PluginHookError } from '../../src/errors/PluginHookError.js';
 import { UnexpectedEngineError } from '../../src/errors/UnexpectedEngineError.js';
 import { EngineLimitError } from '../../src/errors/EngineLimitError.js';
 import { ValidationError } from '../../src/errors/ValidationError.js';
-import { DSLTimeoutError } from '../../src/errors/DSLTimeoutError.js';
+import { PipelineTimeoutError } from '../../src/errors/PipelineTimeoutError.js';
 import { RuleValidator } from '../../src/security/RuleValidator.js';
 import { SnapshotSerializer } from '../../src/snapshot/SnapshotSerializer.js';
 import { isReading } from '../../src/engine/pluginPort.js';
@@ -133,19 +133,19 @@ describe('Z1: an engine error a plugin built is a plugin fault', () => {
     expect(error).toBeInstanceOf(UnexpectedEngineError);
   });
 
-  it('Za9: a DSLTimeoutError a DSL built is a DSL_ERROR with a cut message, not a timeout', async () => {
+  it('Za9: a timeout error a DSL built is a DSL_ERROR with a cut message, not a timeout', async () => {
     const dsl: DSLEvaluator = {
       dsl: 'forgedsl',
       version: '1.0.0',
       evaluate: () => {
-        throw new DSLTimeoutError('forgedsl', 1);
+        throw new PipelineTimeoutError(1);
       },
     };
     const huge: DSLEvaluator = {
       ...dsl,
       dsl: 'hugedsl',
       evaluate: () => {
-        throw Object.assign(new DSLTimeoutError('hugedsl', 1), { message: 'm'.repeat(5_000_000) });
+        throw Object.assign(new PipelineTimeoutError(1), { message: 'm'.repeat(5_000_000) });
       },
     };
     const rules = [
