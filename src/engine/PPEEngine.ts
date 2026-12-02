@@ -47,6 +47,8 @@ import { DominanceResolver } from './DominanceResolver.js';
 import { ExceptionProcessor } from './ExceptionProcessor.js';
 import { ExecutionPipeline } from './ExecutionPipeline.js';
 import { compareByPriorityThenIdentity, compareRuleIdentity } from './resolveTie.js';
+import { comparePointers } from '@run-iq/spec';
+import { guardDominants } from './dominanceGuard.js';
 import { TraceBuilder } from './TraceBuilder.js';
 import { PluginSandbox } from '../security/PluginSandbox.js';
 import { SnapshotManager } from '../snapshot/SnapshotManager.js';
@@ -272,8 +274,16 @@ export class PPEEngine {
     assertEngine(this, 'PPEEngine.evaluate');
     const abort = new AbortController();
     const timeoutMs = this.#pipelineTimeout;
+    // The deadline is also read after each plugin call returns (R43): a synchronous call cannot be
+    // interrupted, and a timer cannot fire while it runs. The clock is the global one, at call time.
+    const startedAt = performance.now();
+    const deadline = (): void => {
+      if (timeoutMs !== undefined && performance.now() - startedAt > timeoutMs) {
+        throw new PipelineTimeoutError(timeoutMs);
+      }
+    };
     if (timeoutMs === undefined)
-      return this.#executeEvaluation(rules, input, options, abort.signal);
+      return this.#executeEvaluation(rules, input, options, abort.signal, deadline);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
@@ -285,7 +295,7 @@ export class PPEEngine {
     });
     try {
       return await Promise.race([
-        this.#executeEvaluation(rules, input, options, abort.signal),
+        this.#executeEvaluation(rules, input, options, abort.signal, deadline),
         timeout,
       ]);
     } finally {
@@ -302,6 +312,7 @@ export class PPEEngine {
     input: EvaluationInput,
     options: EvaluateOptions | undefined,
     signal: AbortSignal,
+    deadline: () => void,
   ): Promise<UnsealedResult> {
     const seen: { input?: EvaluationInput } = {};
     try {
@@ -310,7 +321,7 @@ export class PPEEngine {
       const restore = isolate();
       let running: Promise<UnsealedResult>;
       try {
-        running = this.#runPipeline(rules, input, options, signal, seen);
+        running = this.#runPipeline(rules, input, options, signal, seen, deadline);
       } finally {
         restore();
       }
@@ -429,6 +440,7 @@ export class PPEEngine {
     options: EvaluateOptions | undefined,
     signal: AbortSignal,
     seen: { input?: EvaluationInput },
+    deadline: () => void,
   ): Promise<UnsealedResult> {
     // The options and the number of rules come first: no hook runs, nothing is read, for a call
     // that is refused whatever the input.
@@ -474,7 +486,7 @@ export class PPEEngine {
     // models and the DSLs answer, the text of their errors) is read through the one reader and
     // counted against this one budget: three hooks cannot read three times as much.
     const budget = new Budget('maxHookLeaves', this.#limits.maxHookLeaves);
-    const crossing: Crossing = { limits: this.#limits, budget };
+    const crossing: Crossing = { limits: this.#limits, budget, deadline };
     const ruleValidator = new RuleValidator(models, this.#onChecksumMismatch, crossing);
     const ruleFilter = new RuleFilter(dsls, this.#sandbox, crossing, models);
     const exceptionProcessor = new ExceptionProcessor(models, crossing);
@@ -483,6 +495,7 @@ export class PPEEngine {
       this.#conflictMode,
       this.#limits,
       budget,
+      deadline,
     );
 
     // Step 3: Rule validation (checksum of the source rules). The engine works on its own frozen
@@ -566,6 +579,7 @@ export class PPEEngine {
         throw new PluginHookError(plugin.name, 'beforeEvaluate', error);
       }
       signal.throwIfAborted();
+      deadline();
       currentInput = accepted.input;
       currentInputNodes = accepted.leaves;
       currentInputChars = accepted.chars;
@@ -598,13 +612,16 @@ export class PPEEngine {
       filterResult.passed,
       this.#conflictMode,
       initialValidation.paramsFaults,
+      allPending,
     );
     allSkipped.push(...exceptionResult.skipped);
     allPending.push(...exceptionResult.pending);
 
     // Step 7: Dominance resolution
+    const dominants = guardDominants(exceptionResult.rules, allPending);
+    allPending.push(...dominants.pending);
     const { kept: resolvedRules, skipped: dominanceSkipped } = this.#dominanceResolver.resolve(
-      exceptionResult.rules,
+      dominants.rules,
       this.#conflictMode,
     );
     allSkipped.push(...dominanceSkipped);
@@ -618,6 +635,7 @@ export class PPEEngine {
       currentInputNodes,
       allPending,
       exceptionResult.pendingOutputs,
+      filterResult.modelReads,
     );
     allSkipped.push(...pipelineResult.skipped);
     allPending.push(...pipelineResult.pending);
@@ -665,7 +683,16 @@ export class PPEEngine {
       ),
       trace,
       diagnostics: [...filterResult.diagnostics, ...hookDiagnostics],
-      missingFacts: filterResult.missingFacts,
+      // The absent reads of the conditions, and the pointers every pending `UNDETERMINED` rule
+      // names (a model's own, R40 and R41): sorted, unique (R46).
+      missingFacts: [
+        ...new Set([
+          ...filterResult.missingFacts,
+          ...allPending.flatMap((pending) =>
+            pending.reason === 'UNDETERMINED' ? pending.missing : [],
+          ),
+        ]),
+      ].sort(comparePointers),
       pluginState,
       engineVersion: ENGINE_VERSION,
       pluginVersions,
@@ -702,6 +729,7 @@ export class PPEEngine {
         signal.throwIfAborted();
         throw new PluginHookError(plugin.name, 'afterEvaluate', error);
       }
+      deadline();
     }
 
     this.#assertRecordRoom(

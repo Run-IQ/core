@@ -40,6 +40,8 @@ export interface FilterResult {
   readonly pending: readonly PendingRule[];
   /** Every rule that reached the condition stage with reads it did not declare. */
   readonly readsUndeclared: readonly Rule[];
+  /** The pointers each rule's model declared reading, by `id@version` (R41). */
+  readonly modelReads: ReadonlyMap<string, readonly string[]>;
   /**
    * The pointers of the evaluation context (`/revenue/total`, `/$dates/effective`) read by the
    * evaluated conditions but absent from it, unique, sorted by `comparePointers`.
@@ -187,11 +189,20 @@ export class RuleFilter {
     const skipped: SkippedRule[] = [];
     const pending: PendingRule[] = [];
     const readsUndeclared: Rule[] = [];
+    const modelReads = new Map<string, readonly string[]>();
     const missing = new Set<string>();
     const diagnostics: Diagnostic[] = [];
 
     for (const rule of rules) {
-      const outcome = await this.checkRule(rule, scope, now, missing, diagnostics, readsUndeclared);
+      const outcome = await this.checkRule(
+        rule,
+        scope,
+        now,
+        missing,
+        diagnostics,
+        readsUndeclared,
+        modelReads,
+      );
       if (outcome === null) {
         passed.push(rule);
       } else if (isUndecided(outcome)) {
@@ -219,6 +230,7 @@ export class RuleFilter {
       skipped,
       pending,
       readsUndeclared,
+      modelReads,
       missingFacts: [...missing].sort(comparePointers),
       diagnostics,
     };
@@ -231,6 +243,7 @@ export class RuleFilter {
     missing: Set<string>,
     diagnostics: Diagnostic[],
     readsUndeclared: Rule[],
+    modelReads: Map<string, readonly string[]>,
   ): Promise<Outcome | null> {
     // 1. Date filter: half-open window [effectiveFrom, effectiveUntil)
     let active: boolean;
@@ -346,6 +359,7 @@ export class RuleFilter {
       }
     }
     if (!reads.declared) readsUndeclared.push(rule);
+    if (reads.modelPointers.length > 0) modelReads.set(label, reads.modelPointers);
     const absent = [
       ...new Set(reads.pointers.filter((pointer) => isMissing(scope.context, pointer))),
     ].sort(comparePointers);
@@ -400,6 +414,8 @@ export class RuleFilter {
         `condition of ${label} wrote to its input`,
       );
     }
+    // A DSL that came back past the deadline of the evaluation rejects it (R43).
+    this.crossing.deadline?.();
     const { answer, elapsedMs, limitMs } = ran;
     // A verdict that came back past `timeout.dsl` is discarded (M2, D-10).
     if (elapsedMs > limitMs) {

@@ -1,4 +1,5 @@
-import { EXCEPTION_MODEL } from '@run-iq/spec';
+import { EXCEPTION_MODEL, comparePointers, parsePointer } from '@run-iq/spec';
+import type { JsonPointer } from '@run-iq/spec';
 import { handleThrown } from '../utils/reflect.js';
 import { DEFAULT_OUTPUT, DEFAULT_OUTPUT_DECLARATION } from '@run-iq/spec';
 import type { JsonValue, OutputDeclaration } from '@run-iq/spec';
@@ -28,6 +29,9 @@ import { UnexpectedEngineError } from '../errors/UnexpectedEngineError.js';
 import type { EngineLimits } from '../limits.js';
 import type { Contribution } from './OutputCombiner.js';
 import { pendingRule } from './ruleOutcome.js';
+import { isUndetermined } from './undetermined.js';
+import { isMalformedUndetermined, readUndetermined } from '../context/reads.js';
+import type { Crossing } from './pluginBoundary.js';
 import type { PendingRule } from './ruleOutcome.js';
 import type { PendingOutput } from './ExceptionProcessor.js';
 import { compareByPriorityThenIdentity, compareRuleIdentity } from './resolveTie.js';
@@ -133,6 +137,7 @@ export class ExecutionPipeline {
     private readonly conflictMode: 'throw' | 'first',
     private readonly limits: Readonly<EngineLimits>,
     private readonly budget: Budget = defaultCrossing().budget,
+    private readonly deadline: () => void = () => undefined,
   ) {}
 
   execute(
@@ -143,6 +148,7 @@ export class ExecutionPipeline {
     inputNodes: number,
     pendingRules: ReadonlyArray<PendingRule> = [],
     pendingOutputs: ReadonlyArray<PendingOutput> = [],
+    modelReads: ReadonlyMap<string, readonly string[]> = new Map(),
   ): PipelineResult {
     const outputs = new Map<string, DecisionOutput>();
     const steps: Step[] = [];
@@ -235,6 +241,25 @@ export class ExecutionPipeline {
       const contributions: Contribution[] = [];
       const computed = new Map<Rule, Step>();
       for (const rule of feeders) {
+        // A model that reads an output never reads one without a value (D-33): in 9M1 no output has
+        // one before the models run, so it is not called and the rule is pending (R41). Reads of
+        // `$bounds`, `$selected` and of absent facts never block the call.
+        const valueReads = (modelReads.get(ruleLabel(rule)) ?? []).filter(
+          (pointer) => parsePointer(pointer)[0] === '$outputs',
+        );
+        if (valueReads.length > 0) {
+          const text = `model ${rule.model} reads ${valueReads.join(', ')}, which has no value`;
+          own.push(
+            pendingRule({
+              rule,
+              reason: 'UNDETERMINED',
+              detail: text,
+              proofDetail: text,
+              missing: [...new Set(valueReads)].sort(comparePointers) as JsonPointer[],
+            }),
+          );
+          continue;
+        }
         const model = this.modelRegistry.get(rule.model);
         const start = performance.now();
         // The model gets write-trapping views of the engine's frozen data: a write into them is
@@ -273,6 +298,41 @@ export class ExecutionPipeline {
               missing: [],
             }),
           );
+          continue;
+        }
+        // A value the model marked `undetermined` is read once, before anything else reads it (R40).
+        if (isUndetermined(raw)) {
+          const labelOf = ruleLabel(rule);
+          try {
+            const said = readUndetermined(
+              raw,
+              this.crossing(),
+              `model ${rule.model} of ${labelOf}`,
+            );
+            const reason = said.reason === undefined ? '' : `: ${clip(said.reason)}`;
+            own.push(
+              pendingRule({
+                rule,
+                reason: 'UNDETERMINED',
+                detail: `model ${rule.model} returned undetermined${reason}`,
+                // The reason is the model's text: never in the proof.
+                proofDetail: `model ${rule.model} of ${labelOf} returned undetermined`,
+                missing: [...new Set(said.missing)].sort(comparePointers),
+              }),
+            );
+          } catch (error) {
+            handleThrown(error);
+            if (!isMalformedUndetermined(error)) throw error;
+            own.push(
+              pendingRule({
+                rule,
+                reason: 'ERROR',
+                detail: `OUTPUT_MISMATCH: output ${name}: the model returned a malformed undetermined result: ${error.message}`,
+                proofDetail: `OUTPUT_MISMATCH: model ${rule.model} of ${labelOf} returned a malformed undetermined result`,
+                missing: [],
+              }),
+            );
+          }
           continue;
         }
         // What the model returns is data the engine copies once, bounded (`maxRuleLeaves` nodes,
@@ -343,6 +403,8 @@ export class ExecutionPipeline {
           );
           continue;
         }
+        // A model that came back past the deadline of the evaluation rejects it (R43).
+        this.deadline();
         const durationMs = Math.round((performance.now() - start) * 100) / 100;
         const read = readCalculation(raw, declaration);
         if (read.kind === 'extra') {
@@ -459,6 +521,11 @@ export class ExecutionPipeline {
    * pending feeders in contribution order. An output with no candidate is created from the first
    * pending feeder, like a candidate would have been (R13).
    */
+  /** The crossing of this evaluation: its limits, its budget, its deadline. */
+  private crossing(): Crossing {
+    return { limits: this.limits, budget: this.budget, deadline: this.deadline };
+  }
+
   private markUndetermined(
     outputs: Map<string, DecisionOutput>,
     pendingRules: ReadonlyArray<PendingRule>,

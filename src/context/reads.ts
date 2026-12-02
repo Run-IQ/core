@@ -34,6 +34,8 @@ export interface ReadsProblem {
 export interface Reads {
   /** The pointers read by the condition and by the model, in order of appearance, once each. */
   readonly pointers: string[];
+  /** The pointers the model's `listVariables` named, a part of `pointers` (R41). */
+  readonly modelPointers: string[];
   /**
    * The outputs among them, in order of appearance: the name after `$outputs`, `$bounds` or
    * `$selected` (one name, whichever of the three is read).
@@ -98,6 +100,7 @@ function computeReads(
 ): Reads {
   const label = `${rule.id}@${rule.version}`;
   const pointers = new Set<JsonPointer>();
+  const modelPointers = new Set<JsonPointer>();
   const outputs = new Set<string>();
   const problems: ReadsProblem[] = [];
   let declared = true;
@@ -117,7 +120,13 @@ function computeReads(
     if (kind !== 'invalid-index') declared = false;
   };
 
-  const collect = (source: string, ask: () => unknown, origin: string, scope: ViewScope): void => {
+  const collect = (
+    source: string,
+    ask: () => unknown,
+    origin: string,
+    scope: ViewScope,
+    named?: Set<JsonPointer>,
+  ): void => {
     let items: unknown[];
     try {
       // The answer crosses once, through the one reader: copied, bounded, its text weighed.
@@ -170,6 +179,7 @@ function computeReads(
       problem('failed', source, `failed: ${describeThrown(error)}`);
       return;
     }
+    crossing.deadline?.();
     for (const item of items) {
       let segments: string[];
       try {
@@ -209,6 +219,7 @@ function computeReads(
       }
       // Cast justified: the item is a string that passed the pointer checks above.
       pointers.add(item as JsonPointer);
+      named?.add(item as JsonPointer);
       if (variable !== undefined && OUTPUT_VARIABLES.has(variable) && name !== undefined) {
         outputs.add(name);
       }
@@ -240,8 +251,100 @@ function computeReads(
       () => askListVariables(model, scope.trapped(params)),
       `model:${model.name}`,
       scope,
+      modelPointers,
     );
   }
 
-  return { pointers: [...pointers], outputs: [...outputs], declared, problems };
+  return {
+    pointers: [...pointers],
+    modelPointers: [...modelPointers],
+    outputs: [...outputs],
+    declared,
+    problems,
+  };
+}
+
+// The faults of a marked `undetermined(...)` value, known by identity (never by class or text).
+const MALFORMED = new WeakSet<object>();
+const malformed = (message: string): Error => {
+  const error = new Error(message);
+  MALFORMED.add(error);
+  return error;
+};
+
+/** True for the fault `readUndetermined` raised for a value that is not what it must be. */
+export const isMalformedUndetermined = (error: unknown): error is Error =>
+  typeof error === 'object' && error !== null && MALFORMED.has(error);
+
+/**
+ * Reads what a model said it lacks (R40): the `missing` and `reason` of a value for which
+ * `isUndetermined` holds, and nothing else. Both are own data members; `missing` is a list of at
+ * most `MAX_LISTED_POINTERS` pointers (refused before one item is read), each held to
+ * `maxStringLength` and accepted by `parsePointer` without a `-` segment; `reason`, when present,
+ * is a string. The whole read counts in the joint budget of the evaluation. A fault of the value
+ * is a fault `isMalformedUndetermined` tells; a bound of the evaluation is the engine's own error.
+ */
+export function readUndetermined(
+  marked: object,
+  crossing: Crossing,
+  what: string,
+): { missing: JsonPointer[]; reason: string | undefined } {
+  const own = (key: string): unknown => {
+    const descriptor = guarded(() => Reflect.getOwnPropertyDescriptor(marked, key));
+    if (descriptor === undefined) return undefined;
+    if (!('value' in descriptor)) throw malformed(`${key} is not a data member`);
+    return descriptor.value as unknown;
+  };
+  try {
+    const list = own('missing');
+    if (!guarded(() => Array.isArray(list))) throw malformed('missing is not a list');
+    const length = guarded(() => (list as unknown[]).length);
+    if (!Number.isSafeInteger(length) || length < 0 || length > MAX_LISTED_POINTERS) {
+      throw malformed(`${length} pointers, more than the ${MAX_LISTED_POINTERS} allowed`);
+    }
+    const taken: unknown[] = [];
+    for (let index = 0; index < length; index += 1) {
+      taken.push(guarded(() => (list as unknown[])[index]));
+    }
+    const reasonGiven = own('reason');
+    if (reasonGiven !== undefined && typeof reasonGiven !== 'string') {
+      throw malformed('reason is not a string');
+    }
+    const answer = readBounded(taken, crossing.limits, what, {
+      leafLimit: 'maxRuleLeaves',
+      budget: crossing.budget,
+      budgetMode: 'text',
+    }) as unknown[];
+    const missing: JsonPointer[] = [];
+    for (const item of answer) {
+      if (typeof item !== 'string') throw malformed('a pointer is not a string');
+      let segments: string[];
+      try {
+        segments = parsePointer(item);
+      } catch (thrown) {
+        handleThrown(thrown);
+        throw malformed('a pointer is not a JSON pointer');
+      }
+      if (segments.includes('-')) throw malformed("a pointer has a '-' segment");
+      missing.push(item as JsonPointer);
+    }
+    const reason =
+      reasonGiven === undefined
+        ? undefined
+        : (readBounded(reasonGiven, crossing.limits, what, {
+            leafLimit: 'maxRuleLeaves',
+            budget: crossing.budget,
+            budgetMode: 'text',
+          }) as string);
+    return { missing, reason };
+  } catch (error) {
+    handleThrown(error);
+    if (isMalformedUndetermined(error)) throw error;
+    // A bound of one value is that rule's fault; the budget of the evaluation is the engine's.
+    if (isRaisedLimit(error) && error.limit !== 'maxHookLeaves') {
+      throw malformed(`past ${error.limit}`);
+    }
+    if (isRaisedLimit(error)) throw attributeLimit(error, what);
+    throw malformed(describeThrown(error));
+  }
 }

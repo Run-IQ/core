@@ -599,6 +599,11 @@ export class RuleLedger {
 export interface Crossing {
   readonly limits: Readonly<EngineLimits>;
   readonly budget: Budget;
+  /**
+   * Called after each plugin call returns: rejects with `PipelineTimeoutError` past the
+   * `timeout.pipeline` of the evaluation (R43). Absent for a stage built without the engine's.
+   */
+  readonly deadline?: () => void;
 }
 
 /** A crossing with the default limits and its own budget, for a stage built without the engine's. */

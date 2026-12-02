@@ -214,6 +214,7 @@ export class RuleValidator {
         this.crossing,
         UnexpectedEngineError.foreign,
       );
+      this.crossing.deadline?.();
       if (verdict.kind === 'error') {
         return {
           kind: 'params',

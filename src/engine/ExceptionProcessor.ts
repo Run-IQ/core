@@ -169,15 +169,19 @@ export class ExceptionProcessor {
     rules: ReadonlyArray<Rule>,
     mode: 'throw' | 'first',
     paramsFaults: ReadonlyMap<string, ParamsFault> = new Map(),
+    incomingPending: ReadonlyArray<PendingRule> = [],
   ): ExceptionResult {
-    const ordered = [...rules].sort(compareByPriorityThenIdentity);
+    // The interim guard (R32): a carrier that is pending fires nothing, and what it would have
+    // inhibited or substituted is pending too, never guessed. 9M2 replaces this wholesale.
+    const guarded = this.guardPendingCarriers(rules, incomingPending);
+    const ordered = [...guarded.rules].sort(compareByPriorityThenIdentity);
     /** Exclusions decided during the pass: INHIBITED, RULE_CONFLICT, OUTPUT_MISMATCH. */
     const excluded = new Map<Rule, SkippedRule>();
     const inhibitedBy = new Map<Rule, { carrier: Rule; index: number }>();
     const fired: Carrier[] = [];
     /** The rules that cannot be computed, with the texts of their pending entry. */
-    const pending = new Map<Rule, PendingRule>();
-    const pendingOutputs: PendingOutput[] = [];
+    const pending = new Map<Rule, PendingRule>(guarded.blocked.map((entry) => [entry.rule, entry]));
+    const pendingOutputs: PendingOutput[] = [...guarded.outputs];
     const claims = new Map<
       string,
       { carrier: Rule; index: number; exception: ShortCircuitException }
@@ -457,6 +461,61 @@ export class ExceptionProcessor {
       }
     }
     return tie.map((c) => c.rule);
+  }
+
+  /**
+   * R32: the rules a pending carrier would have acted on, by processing order (priority descending,
+   * then identity). A carrier is a rule with exceptions that is pending for any reason but an
+   * after-condition one. Every rule its `inhibit` and `substitute` selectors match among the rules
+   * to be computed is pending `PENDING_CARRIER`; a rule so made pending that is itself a carrier
+   * fires nothing in turn. The output a pending carrier's `shortCircuit` names is undetermined when
+   * exactly one declaration for it is known.
+   */
+  private guardPendingCarriers(
+    rules: ReadonlyArray<Rule>,
+    incoming: ReadonlyArray<PendingRule>,
+  ): { rules: Rule[]; blocked: PendingRule[]; outputs: PendingOutput[] } {
+    const queue = incoming
+      .filter((entry) => (entry.rule.exceptions ?? []).length > 0)
+      .map((entry) => entry.rule)
+      .sort(compareByPriorityThenIdentity);
+    const blocked: PendingRule[] = [];
+    const outputs: PendingOutput[] = [];
+    let remaining = [...rules];
+    while (queue.length > 0) {
+      queue.sort(compareByPriorityThenIdentity);
+      const carrier = queue.shift() as Rule;
+      for (const exception of carrier.exceptions ?? []) {
+        if (exception.kind === 'shortCircuit') {
+          const [declaration, ...others] = this.declarationsOf(exception.output, remaining);
+          if (declaration !== undefined && others.length === 0) {
+            outputs.push({ output: exception.output, carrier, declaration });
+          }
+          continue;
+        }
+        const targets = remaining.filter(
+          (target) =>
+            target !== carrier &&
+            !(exception.kind === 'substitute' && target.model === EXCEPTION_MODEL) &&
+            selects(target, exception.targets),
+        );
+        for (const target of targets) {
+          const text = `carrier ${ruleLabel(carrier)} is pending`;
+          blocked.push(
+            pendingRule({
+              rule: target,
+              reason: 'PENDING_CARRIER',
+              detail: text,
+              proofDetail: text,
+              missing: [],
+            }),
+          );
+          remaining = remaining.filter((rule) => rule !== target);
+          if ((target.exceptions ?? []).length > 0) queue.push(target);
+        }
+      }
+    }
+    return { rules: remaining, blocked, outputs };
   }
 
   /**
