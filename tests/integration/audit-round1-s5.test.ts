@@ -465,14 +465,62 @@ describe('V11: no prototype read on engine-built rule objects', () => {
 });
 
 describe('V12: the model reads come from the model alone', () => {
-  it('a condition that reads /$outputs/x does not stop a model that reads nothing', async () => {
+  it('a three-valued condition that reads /$outputs/x does not stop a model that reads nothing', async () => {
     let calls = 0;
     const m = model('m', () => ((calls += 1), 7), { listVariables: () => [] });
-    const result = await run(engine([m], [dsl('t2', () => true, ['/$outputs/x'])]), [
-      makeRule({ id: 'R1', model: 'm', condition: { dsl: 't2', value: {} } }),
+    const t3: DSLEvaluator = {
+      dsl: 't3',
+      version: '1.0.0',
+      capabilities: { exactDecimals: false, threeValued: true },
+      evaluate: () => {
+        throw new Error('never');
+      },
+      evaluateTruth: () => ({ value: true }),
+      listVariables: () => ['/$outputs/x'],
+    };
+    const result = await run(engine([m], [t3]), [
+      makeRule({ id: 'R1', model: 'm', condition: { dsl: 't3', value: {} } }),
     ]);
-    // the condition reads an absent output stratum: pending UNDETERMINED before the model
-    expect(calls).toBe(0);
-    expect(result.pendingRules[0]?.missing).toEqual(['/$outputs/x']);
+    // the condition's read is its own: the model reads nothing, so it is called
+    expect(calls).toBe(1);
+    expect(result.pendingRules).toEqual([]);
+    expect(result.value).toBe(7);
+  });
+});
+
+describe('round 2 of the audit (V8)', () => {
+  it('R41: the output pointers follow comparePointers, not the text order', async () => {
+    const m = model('m', () => 1, { listVariables: () => ['/$outputs/a-c', '/$outputs/a/b'] });
+    const result = await run(engine([m]), [makeRule({ id: 'R', model: 'm' })]);
+    expect(['/$outputs/a-c', '/$outputs/a/b'].sort()).toEqual(['/$outputs/a-c', '/$outputs/a/b']);
+    expect(result.pendingRules[0]?.missing).toEqual(['/$outputs/a/b', '/$outputs/a-c']);
+  });
+
+  it('a chain of pending carriers names the first in priority order', async () => {
+    const reads = dsl('reads', () => true, ['/x']);
+    const carrier = (id: string, priority: number, targets: string[], condition = false) =>
+      makeRule({
+        id,
+        model: EXCEPTION_MODEL,
+        priority,
+        ...(condition ? { condition: { dsl: 'reads', value: {} } } : {}),
+        exceptions: [{ kind: 'inhibit', targets: { ids: targets } }],
+      } as never);
+    // C1 is pending and blocks C2 and C3 (given in the order C3, C2); both then target T
+    const result = await run(engine([plain()], [reads]), [
+      carrier('C3', 2000, ['T']),
+      carrier('C2', 3000, ['T']),
+      makeRule({ id: 'T', model: 'm' }),
+      carrier('C1', 4000, ['C2', 'C3'], true),
+    ]);
+    expect(result.pendingRules.find((p) => p.rule.id === 'T')?.detail).toBe(
+      'carrier C2@1 is pending',
+    );
+  });
+
+  it('a model that reports the same pointer twice gives it once', async () => {
+    const reporting = model('r', () => undetermined(['/a', '/a']), { listVariables: () => [] });
+    const result = await run(engine([reporting]), [makeRule({ id: 'R', model: 'r' })]);
+    expect(result.pendingRules[0]?.missing).toEqual(['/a']);
   });
 });
