@@ -133,18 +133,17 @@ const describeSpec = (spec: DimensionSpec): string =>
 /** A window that holds every instant: it only makes spec check the date it is asked about. */
 export const ALWAYS_OPEN = { effectiveFrom: '0000-01-01', effectiveUntil: null };
 
-/** The exclusion of a rule that spec refuses: its code and message, as spec words them. */
-function invalidRule(rule: Rule, error: SpecError, dimension?: string): Exclusion {
+/** A rule that spec refuses (a window, a dimension) is pending `ERROR` `INVALID_RULE`, in both modes (R16). */
+function invalidRule(rule: Rule, error: SpecError, dimension?: string): Undecided {
   const label = `${rule.id}@${rule.version}`;
-  return {
-    reason: 'INVALID_RULE',
-    detail: `Invalid rule ${label}: ${dimension === undefined ? '' : `dimension ${dimension}: `}${error.code}: ${error.message}`,
+  return faulted(
+    'INVALID_RULE',
+    `Invalid rule ${label}: ${dimension === undefined ? '' : `dimension ${dimension}: `}${error.code}: ${error.message}`,
     // Spec's code, never its message (which can quote a value): D-40.
-    proofDetail:
-      dimension === undefined
-        ? `INVALID_RULE: rule ${label} has an invalid window (${error.code})`
-        : `INVALID_RULE: rule ${label} has an invalid dimension ${dimension} (${error.code})`,
-  };
+    dimension === undefined
+      ? `rule ${label} has an invalid window (${error.code})`
+      : `rule ${label} has an invalid dimension ${dimension} (${error.code})`,
+  );
 }
 
 /** A bound as the detail names it: a civil date as written, an instant in ISO form. */

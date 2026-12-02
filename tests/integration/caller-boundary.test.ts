@@ -640,19 +640,26 @@ describe('AL8: one inbound copier', () => {
     class Box {
       v = 1;
     }
-    const result = await new PPEEngine({ plugins: [host()], dsls: [], strict: false }).evaluate(
+    const result = await new PPEEngine({
+      plugins: [host()],
+      dsls: [],
+      strict: false,
+      onChecksumMismatch: 'skip',
+    }).evaluate(
       [{ ...makeRule({ id: 'tax', model: 'tax' }), params: { b: new Box() } } as never],
       makeInput(),
     );
-    expect(result.skippedRules[0]?.reason).toBe('INVALID_RULE');
-    expect(result.skippedRules[0]?.detail).toBe(
-      'Invalid rule tax@1: /params/b is not a plain object: Box',
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toBe(
+      'INVALID_RULE: Invalid rule tax@1: /params/b is not a plain object: Box',
     );
   });
 });
 
 describe('MR1: a caller rule that is not a plain object, or a member that is not data (B12)', () => {
-  const engine = () => new PPEEngine({ plugins: [host()], dsls: [], strict: false });
+  const engine = (onChecksumMismatch: 'skip' | 'throw' = 'throw') =>
+    new PPEEngine({ plugins: [host()], dsls: [], strict: false, onChecksumMismatch });
   const valid = () => makeRule({ id: 'tax', model: 'tax' });
   const roots: Array<[string, unknown, string]> = [
     ['a function', () => 1, 'a function'],
@@ -687,12 +694,17 @@ describe('MR1: a caller rule that is not a plain object, or a member that is not
   ] as const)(
     'a member that is %s excludes only that rule, with its pointer',
     async (kind, member) => {
-      const result = await engine().evaluate(
+      const result = await engine('skip').evaluate(
         [{ ...makeRule({ id: 'bad', model: 'tax' }), params: { f: member } } as never, valid()],
         makeInput(),
       );
-      expect(result.skippedRules.map((skip) => [skip.reason, skip.detail])).toEqual([
-        ['INVALID_RULE', `Invalid rule bad@1: /params/f is not a plain object: ${kind}`],
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules.map((p) => [p.rule.id, p.reason, p.detail])).toEqual([
+        [
+          'bad',
+          'ERROR',
+          `INVALID_RULE: Invalid rule bad@1: /params/f is not a plain object: ${kind}`,
+        ],
       ]);
       expect(result.appliedRules.map((rule) => rule.id)).toEqual(['tax']);
     },

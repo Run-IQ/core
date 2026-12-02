@@ -110,7 +110,7 @@ for (const [label, { rules = [rule], ...options }] of cases) {
   try {
     const engine = new PPEEngine({ plugins: [host()], dsls: [], strict: false, ...options });
     const result = await engine.evaluate(rules, input(n++));
-    outcome = 'resolved' + (result.skippedRules.length > 0 ? ' ' + result.skippedRules[0].reason : '');
+    outcome = 'resolved' + (result.skippedRules.length > 0 ? ' ' + result.skippedRules[0].reason : '') + (result.pendingRules.length > 0 ? ' pending ' + result.pendingRules[0].reason + ' ' + result.pendingRules[0].detail.split(':')[0] : '');
   } catch (e) { outcome = e.name; }
   outcomes.push([label, outcome]);
 }
@@ -135,7 +135,7 @@ console.log(JSON.stringify(outcomes));
       ['calculate', 'UnexpectedEngineError'],
       ['validateParams', 'UnexpectedEngineError'],
       ['listVariables', 'resolved'],
-      ['DSL evaluate', 'resolved DSL_ERROR'],
+      ['DSL evaluate', 'resolved pending ERROR DSL_ERROR'],
       ['DSL listVariables', 'resolved'],
       ['a model getter, at registration', 'PluginHookError'],
     ]);

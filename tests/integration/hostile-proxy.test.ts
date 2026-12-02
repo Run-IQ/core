@@ -162,6 +162,7 @@ type Callback =
   | 'validateParams'
   | 'calculate'
   | 'dslEvaluate'
+  | 'dslEvaluateTruth'
   | 'dslListVariables';
 type Mode = 'answer' | 'throw' | 'reject';
 
@@ -172,6 +173,7 @@ type Mode = 'answer' | 'throw' | 'reject';
 function fixture(modes: Partial<Record<Callback, Mode>> = {}): {
   plugin: PPEPlugin;
   dsl: DSLEvaluator;
+  truthDsl: DSLEvaluator;
   rules: Rule[];
 } {
   const act = <T>(callback: Callback, answer: () => T): T | Promise<never> => {
@@ -197,9 +199,21 @@ function fixture(modes: Partial<Record<Callback, Mode>> = {}): {
   const dsl: DSLEvaluator = {
     dsl: 'hostiledsl',
     version: '1.0.0',
-    evaluate: () => act('dslEvaluate', () => hostile({ yes: true }, 'dsl.evaluate()')) as never,
+    // The verdict must be exactly `true`: a primitive, so it cannot itself be a Proxy.
+    evaluate: () => act('dslEvaluate', () => true) as never,
     listVariables: () =>
       act('dslListVariables', () => hostile(['/amount'], 'dsl.listVariables()')) as never,
+  };
+  // A three-valued DSL: the engine calls `evaluateTruth` and never `evaluate`.
+  const truthDsl: DSLEvaluator = {
+    dsl: 'hostiletruth',
+    version: '1.0.0',
+    capabilities: { exactDecimals: false, threeValued: true },
+    evaluate: () => {
+      throw new Error('evaluate is never called for a three-valued DSL');
+    },
+    evaluateTruth: () =>
+      act('dslEvaluateTruth', () => hostile({ value: true }, 'dsl.evaluateTruth()')) as never,
   };
   const plugin: PPEPlugin = {
     name: 'hostile-plugin',
@@ -237,9 +251,14 @@ function fixture(modes: Partial<Record<Callback, Mode>> = {}): {
       model: 'hostile',
       condition: { dsl: 'hostiledsl', value: { any: 1 } },
     }),
+    makeRule({
+      id: 'truth',
+      model: 'plain',
+      condition: { dsl: 'hostiletruth', value: { any: 1 } },
+    }),
     makeRule({ id: 'plain', model: 'plain' }),
   ];
-  return { plugin, dsl, rules };
+  return { plugin, dsl, truthDsl, rules };
 }
 
 type Fixture = ReturnType<typeof fixture>;
@@ -247,7 +266,7 @@ type Fixture = ReturnType<typeof fixture>;
 function engineOf(f: Fixture): PPEEngine {
   return new PPEEngine({
     plugins: [hostile(f.plugin, 'plugin')],
-    dsls: [hostile(f.dsl, 'dsl')],
+    dsls: [hostile(f.dsl, 'dsl'), hostile(f.truthDsl, 'dsl')],
     strict: false,
   });
 }

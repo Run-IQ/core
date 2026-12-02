@@ -19,17 +19,19 @@ describe('RuleValidator', () => {
     expect(result.invalid).toHaveLength(0);
   });
 
-  it('rejects rules with tampered checksum', () => {
+  it('rejects rules with tampered checksum: a ValidationError by default, pending in skip mode', () => {
     const registry = new ModelRegistry();
     registry.register(new StubModel('m'));
-    const validator = new RuleValidator(registry);
-
     const rule = makeRule({ id: 'r1', model: 'm', params: { rate: 0.18 } });
     // Tamper the checksum
     const tampered = { ...rule, checksum: 'bad_checksum' };
-    const result = validator.validate([tampered]);
-    expect(result.invalid).toHaveLength(1);
-    expect(result.invalid[0]!.reason).toBe('CHECKSUM_MISMATCH');
+    expect(() => new RuleValidator(registry).validate([tampered])).toThrow(ValidationError);
+    const result = new RuleValidator(registry, 'skip').validate([tampered]);
+    expect(result.invalid).toEqual([]);
+    expect(result.pending).toHaveLength(1);
+    expect(result.pending[0]!.detail).toBe(
+      'CHECKSUM_MISMATCH: checksum of r1@1 does not match its content',
+    );
   });
 
   it('rejects rules with invalid params', () => {
@@ -64,22 +66,28 @@ describe('RuleValidator', () => {
     ]);
   });
 
-  it('names the rule in the detail of a checksum mismatch', () => {
+  it('names the slot and the rule in the refusal of a checksum mismatch', () => {
     const rule = { ...makeRule({ id: 'r1', model: 'm' }), checksum: 'f'.repeat(64) };
-    const result = new RuleValidator(new ModelRegistry()).validate([rule]);
-    expect(result.invalid.map((s) => [s.reason, s.detail])).toEqual([
-      ['CHECKSUM_MISMATCH', 'Checksum mismatch for rule r1@1'],
-    ]);
+    const error = (() => {
+      try {
+        new RuleValidator(new ModelRegistry()).validate([rule]);
+      } catch (thrown) {
+        return thrown as ValidationError;
+      }
+      return undefined;
+    })();
+    expect(error?.message).toBe('Checksum mismatch for rule r1@1');
+    expect(error?.reasons).toEqual(['rules/0 r1@1: checksum does not match its content']);
   });
 
-  it('excludes an exception carrier without exceptions as INVALID_RULE with the spec message', () => {
+  it('makes an exception carrier without exceptions pending INVALID_RULE with the spec message', () => {
     const carrier = { ...makeRule({ id: 'X', model: 'm' }), model: EXCEPTION_MODEL };
-    const result = new RuleValidator(new ModelRegistry()).validate([carrier]);
+    const result = new RuleValidator(new ModelRegistry(), 'skip').validate([carrier]);
     expect(result.valid).toEqual([]);
-    expect(result.invalid.map((s) => [s.reason, s.detail])).toEqual([
+    expect(result.pending.map((p) => [p.reason, p.detail])).toEqual([
       [
-        'INVALID_RULE',
-        'Invalid rule X@1: exceptions must list at least one exception: ' +
+        'ERROR',
+        'INVALID_RULE: Invalid rule X@1: exceptions must list at least one exception: ' +
           'a rule of model "@run-iq/exception" only carries exceptions',
       ],
     ]);
@@ -104,15 +112,16 @@ describe('RuleValidator', () => {
     expect(result.invalid).toEqual([]);
   });
 
-  it('skips a malformed rule as INVALID_RULE with the spec error as detail', () => {
-    const validator = new RuleValidator(new ModelRegistry());
+  it('makes a malformed rule pending INVALID_RULE with the spec error as detail (skip mode)', () => {
+    const validator = new RuleValidator(new ModelRegistry(), 'skip');
     const rule = makeRule({ id: 'r1', model: 'm' });
     const malformed = { ...rule, effectiveFrom: new Date('not a date') };
     const result = validator.validate([malformed]);
     expect(result.valid).toHaveLength(0);
-    expect(result.invalid).toHaveLength(1);
-    expect(result.invalid[0]!.reason).toBe('INVALID_RULE');
-    expect(result.invalid[0]!.detail).toMatch(/^Invalid rule r1@1: .*effectiveFrom/);
+    expect(result.invalid).toEqual([]);
+    expect(result.pending).toHaveLength(1);
+    expect(result.pending[0]!.reason).toBe('ERROR');
+    expect(result.pending[0]!.detail).toMatch(/^INVALID_RULE: Invalid rule r1@1: .*effectiveFrom/);
   });
 
   it('throws a ValidationError for a malformed rule when onChecksumMismatch is throw', () => {

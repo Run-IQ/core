@@ -307,17 +307,19 @@ describe('readsOf', () => {
       ]);
     });
 
-    it('a "-" segment names nothing to read: an invalid path, not a fact', () => {
+    it('a "-" segment names nothing to read: an invalid index, the rule\'s fault, not an unknown read', () => {
       const reads = readsOf(withCondition, dslReading(['/enfants/-', '/ok']), modelReading([]));
       expect(reads.pointers).toEqual(['/ok']);
       expect(reads.problems).toEqual([
         {
-          kind: 'invalid-path',
+          kind: 'invalid-index',
+          pointer: '/enfants/-',
           message:
             "listVariables of test for R1@1 returned an invalid path: /enfants/- ('-' is not an index)",
         },
       ]);
-      expect(reads.declared).toBe(false);
+      // the reads are still declared: the pointer is the rule's fault (R27), not an unknown read
+      expect(reads.declared).toBe(true);
     });
   });
 

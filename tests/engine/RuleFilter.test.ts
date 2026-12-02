@@ -71,7 +71,7 @@ describe('RuleFilter', () => {
     expect(result.passed).toHaveLength(1);
   });
 
-  it('skips rules with unregistered DSL', async () => {
+  it('makes a rule with an unregistered DSL pending, never excluded', async () => {
     const filter = createFilter();
     const rule = makeRule({
       id: 'r1',
@@ -79,8 +79,10 @@ describe('RuleFilter', () => {
       condition: { dsl: 'unknown_dsl', value: {} },
     });
     const result = await filter.filter([rule], makeInput(), new Date('2024-06-01'));
-    expect(result.skipped).toHaveLength(1);
-    expect(result.skipped[0]!.reason).toBe('DSL_NOT_FOUND');
+    expect(result.skipped).toEqual([]);
+    expect(result.pending).toHaveLength(1);
+    expect(result.pending[0]!.reason).toBe('ERROR');
+    expect(result.pending[0]!.detail).toBe('DSL_NOT_FOUND: DSL not found: unknown_dsl');
   });
 
   it('skips rules when DSL condition evaluates to false', async () => {
@@ -124,7 +126,7 @@ describe('RuleFilter', () => {
     expect(result2.skipped[0]!.reason).toBe('INACTIVE_DATE');
   });
 
-  it('returns DSL_ERROR when DSL throws a non-timeout error', async () => {
+  it('makes a rule pending DSL_ERROR when its DSL throws', async () => {
     const throwingDSL: DSLEvaluator = {
       dsl: 'broken',
       version: '1.0.0',
@@ -143,8 +145,10 @@ describe('RuleFilter', () => {
       condition: { dsl: 'broken', value: 'bad syntax' },
     });
     const result = await filter.filter([rule], makeInput(), new Date('2024-06-01'));
-    expect(result.skipped).toHaveLength(1);
-    expect(result.skipped[0]!.reason).toBe('DSL_ERROR');
+    expect(result.skipped).toEqual([]);
+    expect(result.pending).toHaveLength(1);
+    expect(result.pending[0]!.reason).toBe('ERROR');
+    expect(result.pending[0]!.detail).toBe('DSL_ERROR: invalid expression');
   });
 
   describe('half-open window', () => {
@@ -202,13 +206,16 @@ describe('RuleFilter', () => {
         new Date('2024-06-01T00:00:00.000Z'),
       );
       expect(result.passed).toEqual([good]);
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule: bad,
-          proofDetail: 'INVALID_RULE: rule bad@1 has an invalid window (INVALID_DATE)',
-          reason: 'INVALID_RULE',
+          reason: 'ERROR',
           detail:
+            'INVALID_RULE: ' +
             'Invalid rule bad@1: INVALID_DATE: effectiveUntil must be a Date, a civil date YYYY-MM-DD or an instant YYYY-MM-DDTHH:MM:SS[.sss] with Z or ±HH:MM, in the years 0000 to 9999; got an invalid Date',
+          proofDetail: 'INVALID_RULE: rule bad@1 has an invalid window (INVALID_DATE)',
+          missing: [],
         },
       ]);
     });
@@ -228,13 +235,16 @@ describe('RuleFilter', () => {
         new Date('2025-06-01T00:00:00.000Z'),
       );
       expect(result.passed).toEqual([utc]);
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule: paris,
-          proofDetail: 'INVALID_RULE: rule paris@1 has an invalid window (INVALID_DATE)',
-          reason: 'INVALID_RULE',
+          reason: 'ERROR',
           detail:
+            'INVALID_RULE: ' +
             'Invalid rule paris@1: INVALID_DATE: isEffectiveAt knows UTC and ±HH:MM offsets only: use windowContains with a calendar for "Europe/Paris"',
+          proofDetail: 'INVALID_RULE: rule paris@1 has an invalid window (INVALID_DATE)',
+          missing: [],
         },
       ]);
     });
@@ -456,14 +466,16 @@ describe('RuleFilter', () => {
         });
         const result = await createFilter().filter([rule], inCountry('TG'), at);
         expect(result.passed).toEqual([]);
-        expect(result.skipped).toEqual([
+        expect(result.skipped).toEqual([]);
+        expect(result.pending).toEqual([
           {
             rule,
             proofDetail:
               'INVALID_RULE: rule r1@1 has an invalid dimension country (INVALID_REFERENTIAL)',
-            reason: 'INVALID_RULE',
+            reason: 'ERROR',
             detail:
-              'Invalid rule r1@1: dimension country: INVALID_REFERENTIAL: unknown referential ue',
+              'INVALID_RULE: Invalid rule r1@1: dimension country: INVALID_REFERENTIAL: unknown referential ue',
+            missing: [],
           },
         ]);
       });
@@ -645,11 +657,30 @@ describe('RuleFilter', () => {
       expect(result.missingFacts).toEqual(['/$dates/facture', '/$dimensions/zone']);
     });
 
-    it('does not take the other engine variables for facts: they are not read here', async () => {
-      const rule = reading('r1', '/$outputs/risk/level', '/$item/age', '/$params/rate', '/$foo');
+    it('takes the output strata for absent facts before any output exists (R28)', async () => {
+      const rule = reading('r1', '/$outputs/risk/level', '/$bounds/fee', '/$selected/x');
       const result = await listingFilter().filter([rule], makeInput(), at);
-      expect(result.missingFacts).toEqual([]);
-      expect(result.passed).toEqual([rule]);
+      expect(result.missingFacts).toEqual(['/$bounds/fee', '/$outputs/risk/level', '/$selected/x']);
+    });
+
+    it('makes a rule that reads an engine variable that is not available pending INVALID_RULE (R26)', async () => {
+      for (const [read, root] of [
+        ['/$item/age', '/$item'],
+        ['/$params/rate', '/$params'],
+        ['/$foo', '/$foo'],
+      ] as const) {
+        const rule = reading('r1', read);
+        const result = await listingFilter().filter([rule], makeInput(), at);
+        expect(result.missingFacts).toEqual([]);
+        expect(result.passed).toEqual([]);
+        expect(result.pending.map((p) => [p.reason, p.detail, p.proofDetail])).toEqual([
+          [
+            'ERROR',
+            `INVALID_RULE: reads ${root}, not available`,
+            `INVALID_RULE: reads ${root}, not available`,
+          ],
+        ]);
+      }
     });
 
     it('hands the DSL the context: data at the root, $dates, $dimensions and an empty $outputs', async () => {
@@ -698,16 +729,13 @@ describe('RuleFilter', () => {
         ]);
       });
 
-      it("names a '-' index as an invalid path", async () => {
+      it("makes a rule that reads a '-' index pending INVALID_RULE, not an unknown read (R27)", async () => {
         const rule = reading('r1', '/enfants/-');
         const result = await listingFilter().filter([rule], makeInput(), at);
         expect(result.missingFacts).toEqual([]);
-        expect(result.diagnostics).toEqual([
-          {
-            source: 'engine',
-            message:
-              "listVariables of listing for r1@1 returned an invalid path: /enfants/- ('-' is not an index)",
-          },
+        expect(result.readsUndeclared).toEqual([]);
+        expect(result.pending.map((p) => [p.reason, p.detail])).toEqual([
+          ['ERROR', "INVALID_RULE: reads /enfants/-, '-' is not an index"],
         ]);
       });
 
@@ -805,7 +833,7 @@ describe('RuleFilter', () => {
       expect(result.skipped[0]!.detail).toBe('condition evaluated to false');
     });
 
-    it('carries the DSL error message on DSL_ERROR', async () => {
+    it('carries the DSL error message in the detail of a pending DSL_ERROR', async () => {
       const registry = new DSLRegistry();
       registry.register({
         dsl: 'broken',
@@ -817,24 +845,24 @@ describe('RuleFilter', () => {
       const filter = new RuleFilter(registry, new PluginSandbox(500, 100));
       const rule = makeRule({ id: 'r1', model: 'm', condition: { dsl: 'broken', value: 'x' } });
       const result = await filter.filter([rule], makeInput(), at);
-      expect(result.skipped[0]).toMatchObject({
-        proofDetail: expect.any(String),
-        reason: 'DSL_ERROR',
-        detail: 'invalid expression',
+      expect(result.pending[0]).toMatchObject({
+        reason: 'ERROR',
+        detail: 'DSL_ERROR: invalid expression',
+        proofDetail: 'DSL_ERROR: condition of r1@1 threw',
       });
     });
 
-    it('names the DSL on DSL_NOT_FOUND', async () => {
+    it('names the DSL on a pending DSL_NOT_FOUND', async () => {
       const rule = makeRule({
         id: 'r1',
         model: 'm',
         condition: { dsl: 'unknown_dsl', value: {} },
       });
       const result = await createFilter().filter([rule], makeInput(), at);
-      expect(result.skipped[0]).toMatchObject({
-        proofDetail: expect.any(String),
-        reason: 'DSL_NOT_FOUND',
-        detail: 'DSL not found: unknown_dsl',
+      expect(result.pending[0]).toMatchObject({
+        reason: 'ERROR',
+        detail: 'DSL_NOT_FOUND: DSL not found: unknown_dsl',
+        proofDetail: 'DSL_NOT_FOUND: condition of r1@1 names DSL unknown_dsl, not registered',
       });
     });
   });

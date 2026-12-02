@@ -376,9 +376,12 @@ describe('N5: the evaluation copy is frozen and private', () => {
       makeInput({ data: { nest: { v: 1 } } }),
     );
     expect(result.appliedRules.map((r) => r.id)).toEqual(['tax']);
-    const skip = result.skippedRules.find((s) => s.rule.id === 'bad');
-    expect(skip?.reason).toBe('DSL_ERROR');
-    expect(skip?.detail).toMatch(/wrote to its input/);
+    expect(result.skippedRules).toEqual([]);
+    const pending = result.pendingRules.find((p) => p.rule.id === 'bad');
+    expect(result.pendingRules).toHaveLength(1);
+    expect(pending?.reason).toBe('ERROR');
+    expect(pending?.detail).toMatch(/^DSL_ERROR: .*wrote to its input/);
+    expect(pending?.proofDetail).toBe('DSL_ERROR: condition of bad@1 wrote to its input');
   });
 
   it('a model writing into the input data cannot change what the next model reads', async () => {

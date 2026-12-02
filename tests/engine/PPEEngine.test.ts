@@ -60,25 +60,34 @@ describe('PPEEngine', () => {
     await expect(engine.evaluate([], {} as any)).rejects.toThrow(ValidationError);
   });
 
-  it('skips rules with checksum mismatch', async () => {
+  it('refuses a rule with a checksum mismatch by default, and makes it pending in skip mode', async () => {
     const model = new StubModel('m', 100);
     const plugin = new StubPlugin('test', [model]);
+    const rule = { ...makeRule({ id: 'r1', model: 'm', params: { x: 1 } }), checksum: 'bad' };
+
+    const refusing = new PPEEngine({ plugins: [plugin], dsls: [], strict: false });
+    await expect(refusing.evaluate([rule], makeInput())).rejects.toThrow(ValidationError);
 
     const engine = new PPEEngine({
-      plugins: [plugin],
+      plugins: [new StubPlugin('test2', [new StubModel('m', 100)])],
       dsls: [],
       strict: false,
+      onChecksumMismatch: 'skip',
     });
-
-    const rule = { ...makeRule({ id: 'r1', model: 'm', params: { x: 1 } }), checksum: 'bad' };
     const result = await engine.evaluate([rule], makeInput());
 
-    expect(result.value).toBe(0);
-    expect(result.skippedRules).toHaveLength(1);
-    expect(result.skippedRules[0]!.reason).toBe('CHECKSUM_MISMATCH');
+    // a pending rule feeds `value`: it is undetermined, never 0
+    expect(result.value).toBeUndefined();
+    expect(result.outputs['value']).toMatchObject({ status: 'undetermined', pending: ['r1'] });
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules).toHaveLength(1);
+    expect(result.pendingRules[0]!.reason).toBe('ERROR');
+    expect(result.pendingRules[0]!.detail).toBe(
+      'CHECKSUM_MISMATCH: checksum of r1@1 does not match its content',
+    );
   });
 
-  it('skips rules with unregistered DSL', async () => {
+  it('makes a rule with an unregistered DSL pending', async () => {
     const model = new StubModel('m', 100);
     const plugin = new StubPlugin('test', [model]);
 
@@ -96,8 +105,10 @@ describe('PPEEngine', () => {
     });
 
     const result = await engine.evaluate([rule], makeInput());
-    expect(result.skippedRules).toHaveLength(1);
-    expect(result.skippedRules[0]!.reason).toBe('DSL_NOT_FOUND');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules).toHaveLength(1);
+    expect(result.pendingRules[0]!.detail).toBe('DSL_NOT_FOUND: DSL not found: nonexistent');
+    expect(result.value).toBeUndefined();
   });
 
   it('records dslVersions in result', async () => {
@@ -198,6 +209,8 @@ describe('PPEEngine', () => {
         ...(config.onChecksumMismatch ? { onChecksumMismatch: config.onChecksumMismatch } : {}),
       });
     }
+    const skipping = (strict = false): PPEEngine =>
+      engineWith({ onChecksumMismatch: 'skip', strict });
     const dated = makeInput({ meta: { tenantId: 't', effectiveDate: new Date('2024-06-01') } });
 
     it('throws a ValidationError with onChecksumMismatch: throw', async () => {
@@ -207,23 +220,28 @@ describe('PPEEngine', () => {
       await expect(engine.evaluate([malformed], dated)).rejects.toThrow(/Invalid rule r1@1\.5/);
     });
 
-    it('skips a rule without checksum and one with a non-string checksum as INVALID_RULE', async () => {
+    it('makes a rule without checksum and one with a non-string checksum pending INVALID_RULE (skip mode)', async () => {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { checksum: _omit, ...absent } = makeRule({ id: 'absent', model: 'm' });
       const nonString = { ...makeRule({ id: 'num', model: 'm' }), checksum: 42 };
       const valid = makeRule({ id: 'ok', model: 'm' });
-      const result = await engineWith().evaluate(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        [absent as any, nonString as any, valid],
-        dated,
-      );
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const given = [absent as any, nonString as any, valid];
+      // by default the evaluation is refused
+      await expect(engineWith().evaluate(given, dated)).rejects.toThrow(ValidationError);
+      const result = await skipping().evaluate(given, dated);
       expect(result.appliedRules.map((r) => r.id)).toEqual(['ok']);
-      expect(result.skippedRules.map((s) => [s.rule.id, s.reason])).toEqual([
-        ['absent', 'INVALID_RULE'],
-        ['num', 'INVALID_RULE'],
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules.map((p) => [p.rule.id, p.reason])).toEqual([
+        ['absent', 'ERROR'],
+        ['num', 'ERROR'],
       ]);
-      expect(result.skippedRules[0]!.detail).toMatch(/^Invalid rule absent@1: .*checksum/);
-      expect(result.skippedRules[1]!.detail).toMatch(/^Invalid rule num@1: .*checksum/);
+      expect(result.pendingRules[0]!.detail).toMatch(
+        /^INVALID_RULE: Invalid rule absent@1: .*checksum/,
+      );
+      expect(result.pendingRules[1]!.detail).toMatch(
+        /^INVALID_RULE: Invalid rule num@1: .*checksum/,
+      );
     });
 
     it('behaves the same in strict mode', async () => {
@@ -232,11 +250,12 @@ describe('PPEEngine', () => {
         effectiveUntil: new Date('2023-01-01'),
       };
       const valid = makeRule({ id: 'ok', model: 'm' });
-      const result = await engineWith({ strict: true }).evaluate([malformed, valid], dated);
+      const result = await skipping(true).evaluate([malformed, valid], dated);
       expect(result.appliedRules.map((r) => r.id)).toEqual(['ok']);
-      expect(result.skippedRules).toHaveLength(1);
-      expect(result.skippedRules[0]!.reason).toBe('INVALID_RULE');
-      expect(result.skippedRules[0]!.detail).toMatch(/^Invalid rule bad@1: .*window/);
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules).toHaveLength(1);
+      expect(result.pendingRules[0]!.reason).toBe('ERROR');
+      expect(result.pendingRules[0]!.detail).toMatch(/^INVALID_RULE: Invalid rule bad@1: .*window/);
     });
   });
 

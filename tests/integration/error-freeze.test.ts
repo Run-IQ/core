@@ -141,7 +141,7 @@ describe('AH1: every error the caller receives, by each throw site', () => {
           }).evaluate([bad], makeInput()),
         );
       },
-      'ChecksumMismatchError',
+      'ValidationError',
     ],
     [
       'an adapter whose exists rejects',
@@ -216,7 +216,11 @@ describe('AH1: every error the caller receives, by each throw site', () => {
         onChecksumMismatch: 'throw',
       }).evaluate([good, bad], makeInput()),
     );
-    expect(error).toMatchObject({ rule: 'tax@1', pointer: '/rules/1' });
+    expect(error).toBeInstanceOf(errors.ValidationError);
+    expect((error as Error).message).toBe('Checksum mismatch for rule tax@1');
+    expect((error as errors.ValidationError).reasons).toEqual([
+      'rules/1 tax@1: checksum does not match its content',
+    ]);
   });
 
   const construction: Array<[string, () => PPEEngine, string]> = [

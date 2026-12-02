@@ -28,7 +28,9 @@ describe('PluginSandbox', () => {
     const sandbox = new PluginSandbox(500, 100);
     const dsl = new StubDSL('test', true);
     const result = await sandbox.runDSL(dsl, {}, {});
-    expect(result).toEqual({ answer: true });
+    expect(result.answer).toBe(true);
+    expect(result.limitMs).toBe(100);
+    expect(result.elapsedMs).toBeGreaterThanOrEqual(0);
   });
 
   it('throws DSLEvaluationError for non-timeout DSL errors', async () => {

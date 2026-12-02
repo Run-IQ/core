@@ -373,14 +373,17 @@ const harness: Harness = {
         model: 'one',
         condition: { dsl: 'w', value: {} },
       });
-      // A verdict past a bound of one value is that rule's fault (B68): DSL_ERROR naming the bound.
+      // A verdict past a bound of one value is that rule's fault (B68): pending ERROR naming the bound.
       const result = await engine(
         [plugin('m', { onInit: registering(model('one', {})) })],
         { maxStringLength: 100 },
         [wordy],
       ).evaluate([withCondition], makeInput());
-      expect(result.skippedRules[0]?.reason).toBe('DSL_ERROR');
-      expect(result.skippedRules[0]?.detail).toContain('maxStringLength');
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules[0]?.reason).toBe('ERROR');
+      expect(result.pendingRules[0]?.detail).toContain('DSL_ERROR: ');
+      expect(result.pendingRules[0]?.detail).toContain('maxStringLength');
+      expect(result.pendingRules[0]?.proofDetail).toContain('past maxStringLength');
     },
     forged: async () => {
       const fake = forged();
@@ -395,7 +398,10 @@ const harness: Harness = {
       const result = await engine([plugin('m', { onInit: registering(model('one', {})) })], {}, [
         throwing,
       ]).evaluate([rule], makeInput());
-      expect(result.skippedRules[0]?.reason).toBe('DSL_ERROR');
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules[0]?.reason).toBe('ERROR');
+      expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
+      expect(result.pendingRules[0]?.proofDetail).toBe('DSL_ERROR: condition of c@1 threw');
     },
     hidden: async () => {
       const holey: DSLEvaluator = {
@@ -407,8 +413,54 @@ const harness: Harness = {
       const result = await engine([plugin('m', { onInit: registering(model('one', {})) })], {}, [
         holey,
       ]).evaluate([rule], makeInput());
-      expect(result.skippedRules[0]?.reason).toBe('DSL_ERROR');
-      expect(result.skippedRules[0]?.detail).toContain('/1');
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules[0]?.reason).toBe('ERROR');
+      expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
+      expect(result.pendingRules[0]?.detail).toContain('/1');
+    },
+  },
+
+  'DSLEvaluator.evaluateTruth': {
+    oversized: async () => {
+      const wordy = threeValued('w', () => ({ value: true, boundedReads: ['/' + BIG] }) as never);
+      const rule = makeRule({ id: 'c', model: 'one', condition: { dsl: 'w', value: {} } });
+      const result = await engine(
+        [plugin('m', { onInit: registering(model('one', {})) })],
+        { maxStringLength: 100 },
+        [wordy],
+      ).evaluate([rule], makeInput());
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules[0]?.reason).toBe('ERROR');
+      expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
+      expect(result.pendingRules[0]?.detail).toContain('maxStringLength');
+    },
+    forged: async () => {
+      const fake = forged();
+      const throwing = threeValued('t', () => {
+        throw fake;
+      });
+      const rule = makeRule({ id: 'c', model: 'one', condition: { dsl: 't', value: {} } });
+      const result = await engine([plugin('m', { onInit: registering(model('one', {})) })], {}, [
+        throwing,
+      ]).evaluate([rule], makeInput());
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules[0]?.reason).toBe('ERROR');
+      expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
+      expect(result.pendingRules[0]?.proofDetail).toBe('DSL_ERROR: condition of c@1 threw');
+    },
+    hidden: async () => {
+      const holey = threeValued(
+        'h',
+        () => ({ value: true, boundedReads: ['/a', undefined] }) as never,
+      );
+      const rule = makeRule({ id: 'c', model: 'one', condition: { dsl: 'h', value: {} } });
+      const result = await engine([plugin('m', { onInit: registering(model('one', {})) })], {}, [
+        holey,
+      ]).evaluate([rule], makeInput());
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules[0]?.reason).toBe('ERROR');
+      expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
+      expect(result.pendingRules[0]?.detail).toContain('/1');
     },
   },
 
@@ -457,6 +509,17 @@ const harness: Harness = {
     },
   },
 };
+
+/** A three-valued DSL: the engine calls `evaluateTruth` and never `evaluate`. */
+const threeValued = (name: string, evaluateTruth: DSLEvaluator['evaluateTruth']): DSLEvaluator => ({
+  dsl: name,
+  version: '1.0.0',
+  capabilities: { exactDecimals: false, threeValued: true },
+  evaluate: () => {
+    throw new Error('evaluate is never called for a three-valued DSL');
+  },
+  evaluateTruth,
+});
 
 const rejecting = (): Promise<never> => Promise.reject(new RangeError('late rejection'));
 
@@ -528,8 +591,27 @@ const thenables: Partial<Record<PluginCallback, () => Promise<void>>> = {
     const result = await engine([plugin('m', { onInit: registering(model('one', {})) })], {}, [
       promising,
     ]).evaluate([rule], makeInput());
-    expect(result.skippedRules[0]?.reason).toBe('DSL_ERROR');
-    expect(result.skippedRules[0]?.detail).toContain('returned a promise');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
+    expect(result.pendingRules[0]?.detail).toContain('returned a promise');
+    expect(result.pendingRules[0]?.proofDetail).toBe(
+      'DSL_ERROR: condition of c@1 returned a promise',
+    );
+  },
+  'DSLEvaluator.evaluateTruth': async () => {
+    const promising = threeValued('p', rejecting as never);
+    const rule = makeRule({ id: 'c', model: 'one', condition: { dsl: 'p', value: {} } });
+    const result = await engine([plugin('m', { onInit: registering(model('one', {})) })], {}, [
+      promising,
+    ]).evaluate([rule], makeInput());
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
+    expect(result.pendingRules[0]?.detail).toContain('returned a promise');
+    expect(result.pendingRules[0]?.proofDetail).toBe(
+      'DSL_ERROR: condition of c@1 returned a promise',
+    );
   },
   'DSLEvaluator.listVariables': async () => {
     const promising: DSLEvaluator = {

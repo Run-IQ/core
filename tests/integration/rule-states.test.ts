@@ -72,7 +72,10 @@ const engine = (): PPEEngine =>
       {
         name: 'h',
         version: '1.0.0',
-        onInit: (c) => c.modelRegistry.register(new StubModel('m', 5)),
+        onInit: (c) =>
+          c.modelRegistry.register(
+            Object.assign(new StubModel('m', 5), { listVariables: () => [] }),
+          ),
       },
     ],
     dsls,

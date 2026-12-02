@@ -70,10 +70,11 @@ describe('R4: the two lists of every result', () => {
       snapshot: new InMemorySnapshotAdapter(),
     });
 
-  it('R4: the result has pendingRules and readsUndeclared, both frozen and empty', async () => {
+  it('R4: the result has pendingRules and readsUndeclared, both frozen; a clean run has no pending rule', async () => {
     const result = await engine().evaluate([makeRule({ id: 'a', model: 'm' })], makeInput());
     expect(result.pendingRules).toEqual([]);
-    expect(result.readsUndeclared).toEqual([]);
+    // StubModel declares no `listVariables`: its reads are unknown (R25)
+    expect(result.readsUndeclared).toEqual(['a@1']);
     expect(Object.isFrozen(result.pendingRules)).toBe(true);
     expect(Object.isFrozen(result.readsUndeclared)).toBe(true);
   });
