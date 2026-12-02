@@ -6,6 +6,8 @@ import type { Rule } from '../types/rule.js';
 import type { EvaluationInput } from '../types/input.js';
 import type { Diagnostic } from '../types/diagnostic.js';
 import type { SkippedRule } from '../types/result.js';
+import type { PendingRule } from './ruleOutcome.js';
+import type { ModelRegistry } from '../registry/ModelRegistry.js';
 import type { DSLRegistry } from '../registry/DSLRegistry.js';
 import type { PluginSandbox } from '../security/PluginSandbox.js';
 import {
@@ -32,6 +34,10 @@ import { handleThrown } from '../utils/reflect.js';
 export interface FilterResult {
   readonly passed: readonly Rule[];
   readonly skipped: readonly SkippedRule[];
+  /** The rules whose condition or reads could not be decided: pending, never excluded (I1). */
+  readonly pending: readonly PendingRule[];
+  /** The `id@version` of every rule that reached the condition stage with reads it did not declare. */
+  readonly readsUndeclared: readonly string[];
   /**
    * The pointers of the evaluation context (`/revenue/total`, `/$dates/effective`) read by the
    * evaluated conditions but absent from it, unique, sorted by `comparePointers`.
@@ -42,6 +48,27 @@ export interface FilterResult {
 }
 
 type Exclusion = Pick<SkippedRule, 'reason' | 'proofDetail'> & { readonly detail: string };
+
+/** A rule that is neither in force nor out of it: its reason, the facts it lacks, its texts. */
+interface Undecided {
+  readonly pending: true;
+  readonly reason: 'ERROR' | 'UNDETERMINED';
+  readonly detail: string;
+  readonly proofDetail: string;
+  readonly missing: readonly string[];
+}
+
+/** A rule that cannot be evaluated: pending `ERROR` with the cause first in both texts. */
+const faulted = (cause: string, detail: string, proofDetail: string): Undecided => ({
+  pending: true,
+  reason: 'ERROR',
+  detail: `${cause}: ${detail}`,
+  proofDetail: `${cause}: ${proofDetail}`,
+  missing: [],
+});
+
+type Outcome = Exclusion | Undecided;
+const isUndecided = (outcome: Outcome): outcome is Undecided => 'pending' in outcome;
 
 /** Where a rule is filtered: the canonical meta, and the context its conditions are given. */
 interface Scope {
@@ -57,6 +84,12 @@ const LIST_INDEX = /^(0|[1-9][0-9]*)$/;
 const KNOWN_VARIABLES: ReadonlySet<string> = new Set(['$dates', '$dimensions']);
 
 /**
+ * The engine variables of the output strata: in 9M1 no output is computed before conditions run,
+ * so their members are known names that are always absent (OPEN-7). 9N and 9O give them values.
+ */
+const OUTPUT_STRATA: ReadonlySet<string> = new Set(['$outputs', '$bounds', '$selected']);
+
+/**
  * True when the fact at `pointer` is absent from `context`: resolved segment by segment on own
  * properties only (an inherited property, `length` of a list, is not a fact), a list element by
  * its canonical index (`01` names nothing, a hole is absent), a value that is `undefined` absent,
@@ -67,6 +100,7 @@ function isMissing(context: Readonly<Record<string, unknown>>, pointer: string):
   const segments = parsePointer(pointer);
   const [head] = segments;
   if (head === undefined) return false;
+  if (OUTPUT_STRATA.has(head)) return true;
   if (head.startsWith('$') && !KNOWN_VARIABLES.has(head)) return false;
   let current: unknown = context;
   for (const segment of segments) {
@@ -124,6 +158,7 @@ export class RuleFilter {
     private readonly dslRegistry: DSLRegistry,
     private readonly sandbox: PluginSandbox,
     private readonly crossing: Crossing = defaultCrossing(),
+    private readonly models?: ModelRegistry,
   ) {}
 
   /**
@@ -148,24 +183,41 @@ export class RuleFilter {
     const scope: Scope = { input, meta: canonical, context };
     const passed: Rule[] = [];
     const skipped: SkippedRule[] = [];
+    const pending: PendingRule[] = [];
+    const readsUndeclared: string[] = [];
     const missing = new Set<string>();
     const diagnostics: Diagnostic[] = [];
 
     for (const rule of rules) {
-      const exclusion = await this.checkRule(rule, scope, now, missing, diagnostics);
-      if (exclusion) {
-        skipped.push({
+      const outcome = await this.checkRule(rule, scope, now, missing, diagnostics, readsUndeclared);
+      if (outcome === null) {
+        passed.push(rule);
+      } else if (isUndecided(outcome)) {
+        pending.push({
           rule,
-          reason: exclusion.reason,
-          detail: exclusion.detail,
-          proofDetail: exclusion.proofDetail,
+          reason: outcome.reason,
+          detail: outcome.detail,
+          proofDetail: outcome.proofDetail,
+          missing: outcome.missing as PendingRule['missing'],
         });
       } else {
-        passed.push(rule);
+        skipped.push({
+          rule,
+          reason: outcome.reason,
+          detail: outcome.detail,
+          proofDetail: outcome.proofDetail,
+        });
       }
     }
 
-    return { passed, skipped, missingFacts: [...missing].sort(comparePointers), diagnostics };
+    return {
+      passed,
+      skipped,
+      pending,
+      readsUndeclared,
+      missingFacts: [...missing].sort(comparePointers),
+      diagnostics,
+    };
   }
 
   private async checkRule(
@@ -174,7 +226,8 @@ export class RuleFilter {
     now: Date,
     missing: Set<string>,
     diagnostics: Diagnostic[],
-  ): Promise<Exclusion | null> {
+    readsUndeclared: string[],
+  ): Promise<Outcome | null> {
     // 1. Date filter: half-open window [effectiveFrom, effectiveUntil)
     let active: boolean;
     try {
@@ -249,75 +302,188 @@ export class RuleFilter {
       }
     }
 
-    // 4. DSL condition filter
-    if (rule.condition) {
-      const evaluator = this.dslRegistry.get(rule.condition.dsl);
-      if (!evaluator) {
-        return {
-          reason: 'DSL_NOT_FOUND',
-          detail: `DSL not found: ${rule.condition.dsl}`,
-          proofDetail: `DSL_NOT_FOUND: DSL ${rule.condition.dsl} is not registered`,
-        };
-      }
-
-      // The reads only feed missingFacts: a listVariables that does not conform never changes the
-      // rule's outcome. Until 9M1 adds the `provisional` status, a rule whose `listVariables`
-      // failed (`reads.declared` false) is evaluated, its reads unknown: only the diagnostic
-      // says so, and its absent facts are not in `missingFacts`.
-      const reads = readsOf(rule, evaluator, undefined, this.crossing);
-      for (const problem of reads.problems) {
-        diagnostics.push({ source: 'engine', message: problem.message });
-      }
-      for (const pointer of reads.pointers) {
-        if (isMissing(scope.context, pointer)) missing.add(pointer);
-      }
-
-      const views = new ViewScope();
-      try {
-        const { answer: result } = await this.sandbox.runDSL(
-          evaluator,
-          views.trapped(rule.condition.value),
-          views.trapped(scope.context),
-        );
-        // A refused write taints the call even when the DSL caught it and answered (AE4).
-        if (views.wrote !== undefined) throw new Error(views.wrote);
-        // The verdict crosses once, through the one reader; it is still read by truthiness (N21).
-        const holds = readVerdict(result, this.crossing, `condition of ${ruleLabel(rule)}`);
-        // A write made while the engine read the verdict (a trap of it) and caught by the DSL
-        // taints the call too (AG2).
-        if (views.wrote !== undefined) throw new Error(views.wrote);
-        if (!holds) {
-          return {
-            reason: 'CONDITION_FALSE',
-            detail: 'condition evaluated to false',
-            proofDetail: 'condition evaluated to false',
-          };
-        }
-      } catch (error) {
-        handleThrown(error);
-        // A verdict past a bound of one value is that rule's fault; every other bound is the
-        // evaluation's (B68).
-        if (isRaisedLimit(error) && !PER_VALUE_LIMITS.has(error.limit)) {
-          throw attributeLimit(error, `dsl:${rule.condition.dsl}`);
-        }
-        const text = isEngineErrorNamed(error, 'DSLEvaluationError')
-          ? describeFault((error as DSLEvaluationError).originalError)
-          : undefined;
-        // The text of a fault is cut on a code point here too: a verdict that cannot be read gives
-        // a failure that joins the reason of every property, and none of it is longer than this.
-        // A refused write into a view is told by the slot of this call, not by what was thrown.
-        const detail = clipFault(views.wrote ?? text ?? describeThrown(error));
-        // The text of a plugin's fault is in the record: it is weighed like the rest.
-        this.crossing.budget.addText(detail);
-        return {
-          reason: 'DSL_ERROR',
-          detail,
-          // The cause and the DSL's name, never the message or the verdict text of the DSL.
-          proofDetail: `DSL_ERROR: the condition of ${ruleLabel(rule)} failed in DSL ${rule.condition.dsl}`,
-        };
+    // 4. Reads and condition. The reads are asked once per rule that reaches this stage (D-39):
+    // the condition's DSL and the rule's model.
+    const evaluator =
+      rule.condition === undefined ? undefined : this.dslRegistry.get(rule.condition.dsl);
+    if (rule.condition !== undefined && evaluator === undefined) {
+      return faulted(
+        'DSL_NOT_FOUND',
+        `DSL not found: ${rule.condition.dsl}`,
+        `condition of ${ruleLabel(rule)} names DSL ${rule.condition.dsl}, not registered`,
+      );
+    }
+    const model =
+      this.models !== undefined && this.models.has(rule.model)
+        ? this.models.get(rule.model)
+        : undefined;
+    const reads = readsOf(rule, evaluator, model, this.crossing);
+    for (const problem of reads.problems) {
+      if (problem.kind === 'invalid-index') continue;
+      diagnostics.push({ source: 'engine', message: problem.message });
+    }
+    // A fault of the rule, found before anything is evaluated (D-1, D-3, I29).
+    const label = ruleLabel(rule);
+    const index = reads.problems.find((problem) => problem.kind === 'invalid-index');
+    if (index !== undefined) {
+      const text = `reads ${index.pointer ?? ''}, '-' is not an index`;
+      return faulted('INVALID_RULE', text, text);
+    }
+    for (const pointer of reads.pointers) {
+      const [head] = parsePointer(pointer);
+      if (
+        head !== undefined &&
+        head.startsWith('$') &&
+        !KNOWN_VARIABLES.has(head) &&
+        !OUTPUT_STRATA.has(head)
+      ) {
+        const text = `reads /${head}, not available`;
+        return faulted('INVALID_RULE', text, text);
       }
     }
+    if (!reads.declared) readsUndeclared.push(label);
+    const absent = reads.pointers.filter((pointer) => isMissing(scope.context, pointer));
+    for (const pointer of absent) missing.add(pointer);
 
-    return null;
+    if (rule.condition === undefined || evaluator === undefined) return null;
+    const threeValued = evaluator.capabilities?.threeValued === true;
+    // A two-valued DSL is never asked about a condition that reads an absent fact: the engine
+    // does not let `null < 1000` decide (C2).
+    if (!threeValued && reads.declared && absent.length > 0) {
+      const text = `condition reads ${absent.join(', ')}, absent`;
+      return {
+        pending: true,
+        reason: 'UNDETERMINED',
+        detail: text,
+        proofDetail: text,
+        missing: absent,
+      };
+    }
+
+    const views = new ViewScope();
+    let answer: unknown;
+    let elapsedMs = 0;
+    let limitMs = 0;
+    try {
+      ({ answer, elapsedMs, limitMs } = await this.sandbox.runDSL(
+        evaluator,
+        views.trapped(rule.condition.value),
+        views.trapped(scope.context),
+        threeValued ? 'evaluateTruth' : 'evaluate',
+      ));
+    } catch (error) {
+      handleThrown(error);
+      const text = isEngineErrorNamed(error, 'DSLEvaluationError')
+        ? describeFault((error as DSLEvaluationError).originalError)
+        : undefined;
+      const detail = clipFault(views.wrote ?? text ?? describeThrown(error));
+      this.crossing.budget.addText(detail);
+      const promised = (text ?? '').includes('returned a promise');
+      const proof =
+        views.wrote !== undefined
+          ? `condition of ${label} wrote to its input`
+          : promised
+            ? `condition of ${label} returned a promise`
+            : `condition of ${label} threw`;
+      return faulted('DSL_ERROR', detail, proof);
+    }
+    // A refused write taints the call even when the DSL caught it and answered (AE4).
+    if (views.wrote !== undefined) {
+      this.crossing.budget.addText(views.wrote);
+      return faulted(
+        'DSL_ERROR',
+        clipFault(views.wrote),
+        `condition of ${label} wrote to its input`,
+      );
+    }
+    // A verdict that came back past `timeout.dsl` is discarded (M2, D-10).
+    if (elapsedMs > limitMs) {
+      return faulted(
+        'TIMEOUT',
+        `condition exceeded ${limitMs} ms`,
+        `condition of ${label} exceeded ${limitMs} ms`,
+      );
+    }
+    let verdict: unknown;
+    try {
+      verdict = readVerdict(answer, this.crossing, `condition of ${label}`);
+      if (views.wrote !== undefined) throw new Error(views.wrote);
+    } catch (error) {
+      handleThrown(error);
+      // A verdict past a bound of one value is that rule's fault; every other bound is the
+      // evaluation's (B68).
+      if (isRaisedLimit(error) && !PER_VALUE_LIMITS.has(error.limit)) {
+        throw attributeLimit(error, `dsl:${rule.condition.dsl}`);
+      }
+      const detail = clipFault(views.wrote ?? describeThrown(error));
+      this.crossing.budget.addText(detail);
+      const proof =
+        views.wrote !== undefined
+          ? `condition of ${label} wrote to its input`
+          : isRaisedLimit(error)
+            ? `condition of ${label} returned a verdict past ${error.limit}`
+            : `condition of ${label} returned an unreadable verdict`;
+      return faulted('DSL_ERROR', detail, proof);
+    }
+
+    if (!threeValued) return this.twoValued(verdict, label);
+    return this.threeValuedVerdict(verdict, label, absent);
+  }
+
+  /** The strict verdict of a two-valued DSL: only `true` or `false` (I1, no truthiness). */
+  private twoValued(verdict: unknown, label: string): Outcome | null {
+    if (verdict === true) return null;
+    if (verdict === false) return FALSE_CONDITION;
+    const type = verdict === null ? 'null' : Array.isArray(verdict) ? 'array' : typeof verdict;
+    return faulted(
+      'DSL_ERROR',
+      `condition returned a non-boolean (${type})`,
+      `condition of ${label} returned a non-boolean (${type})`,
+    );
+  }
+
+  /** The truth result of a three-valued DSL: a plain object with `value` and maybe `boundedReads`. */
+  private threeValuedVerdict(verdict: unknown, label: string, absent: string[]): Outcome | null {
+    const malformed = (why: string): Undecided =>
+      faulted(
+        'DSL_ERROR',
+        `condition returned a malformed truth result: ${why}`,
+        `condition of ${label} returned a malformed truth result`,
+      );
+    if (typeof verdict !== 'object' || verdict === null || Array.isArray(verdict)) {
+      return malformed('not an object');
+    }
+    const record = verdict as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      if (key !== 'value' && key !== 'boundedReads') return malformed(`unknown key ${key}`);
+    }
+    const { value, boundedReads } = record;
+    if (value !== true && value !== false && value !== 'unknown') {
+      return malformed('value is not true, false or unknown');
+    }
+    // No output has bounds in 9M1: any bounded read is refused.
+    if (boundedReads !== undefined && (!Array.isArray(boundedReads) || boundedReads.length > 0)) {
+      return malformed('boundedReads names a read that has no bounds');
+    }
+    if (value === true) return null;
+    if (value === false) return FALSE_CONDITION;
+    const text =
+      absent.length === 0
+        ? 'condition is unknown'
+        : `condition is unknown; absent: ${absent.join(', ')}`;
+    return {
+      pending: true,
+      reason: 'UNDETERMINED',
+      detail: text,
+      proofDetail: text,
+      missing: absent,
+    };
   }
 }
+
+/** A condition that held false: excluded, with the text of 9L (D-30; `explain` comes with 12A). */
+const FALSE_CONDITION: Exclusion = {
+  reason: 'CONDITION_FALSE',
+  detail: 'condition evaluated to false',
+  proofDetail: 'condition evaluated to false',
+};

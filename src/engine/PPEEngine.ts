@@ -1,4 +1,5 @@
 import { charsOfResultOutcomes } from './ruleOutcome.js';
+import type { PendingRule } from './ruleOutcome.js';
 import { canonicalize } from '@run-iq/spec';
 import type { JsonValue } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
@@ -449,6 +450,7 @@ export class PPEEngine {
 
     const traceBuilder = new TraceBuilder();
     const allSkipped: SkippedRule[] = [];
+    const allPending: PendingRule[] = [];
 
     // Step 1: Input validation. One plain copy of the input is made and checked; the hooks, the
     // rules and the models all work on it, never on the caller's object (D-5).
@@ -474,7 +476,7 @@ export class PPEEngine {
     const budget = new Budget('maxHookLeaves', this.#limits.maxHookLeaves);
     const crossing: Crossing = { limits: this.#limits, budget };
     const ruleValidator = new RuleValidator(models, this.#onChecksumMismatch, crossing);
-    const ruleFilter = new RuleFilter(dsls, this.#sandbox, crossing);
+    const ruleFilter = new RuleFilter(dsls, this.#sandbox, crossing, models);
     const exceptionProcessor = new ExceptionProcessor(models, crossing);
     const executionPipeline = new ExecutionPipeline(
       models,
@@ -588,6 +590,7 @@ export class PPEEngine {
     const now = currentDate ?? new Date();
     const filterResult = await ruleFilter.filter(currentRules, currentInput, now, currentMeta);
     allSkipped.push(...filterResult.skipped);
+    allPending.push(...filterResult.pending);
 
     // Step 6: Native exceptions. The short-circuited values feed the output combination; the
     // exception records are for the proof (Task 10).
@@ -608,6 +611,7 @@ export class PPEEngine {
       traceBuilder,
       exceptionResult.shortCircuits,
       currentInputNodes,
+      allPending,
     );
     allSkipped.push(...pipelineResult.skipped);
     // Every stage lists its own exclusions; the decision lists them by id@version, whatever the
@@ -635,8 +639,10 @@ export class PPEEngine {
       skippedRules,
       // 9M1 (R4): the engine writes no pending rule and no undeclared read yet (sub-PR 2 and 4); the
       // lists are always there, frozen, so that `afterEvaluate` cannot add to them.
-      pendingRules: Object.freeze([]),
-      readsUndeclared: Object.freeze([]),
+      pendingRules: Object.freeze(
+        [...allPending].sort((a, b) => compareRuleIdentity(a.rule, b.rule)),
+      ),
+      readsUndeclared: Object.freeze([...new Set(filterResult.readsUndeclared)].sort()),
       trace,
       diagnostics: [...filterResult.diagnostics, ...hookDiagnostics],
       missingFacts: filterResult.missingFacts,

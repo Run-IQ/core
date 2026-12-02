@@ -857,7 +857,7 @@ export const CROSSING_POINTS: Readonly<Record<PluginCallback, CrossingPoint>> = 
     called: true,
     contract: 'sync',
     reads:
-      'RuleFilter: the verdict through readVerdict (readBounded against the one budget); a throw or a promise is a DSL_ERROR exclusion with a cut message, weighed against the budget',
+      'RuleFilter: the verdict through readVerdict (readBounded against the one budget); a throw or a promise is a pending DSL_ERROR with a cut message, weighed against the budget',
   },
   'DSLEvaluator.listVariables': {
     called: true,
@@ -865,8 +865,12 @@ export const CROSSING_POINTS: Readonly<Record<PluginCallback, CrossingPoint>> = 
     reads:
       'readsOf: the answer through readBounded (text against the one budget); a throw is a problem naming it',
   },
-  // Registered and checked (a three-valued DSL must have it); nothing calls it until 9M1 sub-PR 4.
-  'DSLEvaluator.evaluateTruth': { called: false, contract: 'none', reads: 'nothing calls it yet' },
+  'DSLEvaluator.evaluateTruth': {
+    called: true,
+    contract: 'sync',
+    reads:
+      'RuleFilter: the answer through readVerdict, then held to a plain object with exactly value and boundedReads; any other shape is a pending DSL_ERROR',
+  },
   'DSLEvaluator.compute': { called: false, contract: 'none', reads: 'nothing calls it' },
   'DSLEvaluator.describeSyntax': { called: false, contract: 'none', reads: 'nothing calls it' },
 };

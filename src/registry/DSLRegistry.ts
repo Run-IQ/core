@@ -208,12 +208,20 @@ export function snapshotDsls(registry: DSLRegistry): DSLRegistry {
 
 /** A frozen record of `evaluator`: its functions as registered, each called through the port. */
 function fixEvaluator(dsl: string, evaluator: DSLEvaluator, declared: Declared): DSLEvaluator {
-  const { listVariables, compute } = declared;
+  const { listVariables, compute, evaluateTruth: truthFn } = declared;
   return Object.freeze({
     dsl,
     version: declared.version,
     evaluate: (expression: unknown, context: Record<string, unknown>) =>
       callSync(declared.evaluate, evaluator, [expression, context]) as boolean,
+    ...(truthFn === undefined
+      ? {}
+      : {
+          evaluateTruth: (expression: unknown, context: Record<string, unknown>) =>
+            // justification: `callSync` returns what the plugin answered; the engine's reader
+            // checks it as a truth result.
+            callSync(truthFn, evaluator, [expression, context]) as never,
+        }),
     ...(listVariables === undefined
       ? {}
       : {

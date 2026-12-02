@@ -363,13 +363,17 @@ describe('R22: TIMEOUT is measured', () => {
   );
 });
 
+const declaring = (): StubModel[] => [
+  Object.assign(new StubModel('m', 5), { listVariables: () => [] }),
+];
+
 describe('R23, R24, R28: absent reads', () => {
   it('R23: a two-valued DSL with an absent declared read is never called', async () => {
     const spy = vi.fn(
       (_e: unknown, c: Record<string, unknown>) => ((c['revenue'] ?? null) as number) < 1000,
     );
     const r = makeRule({ id: 'R1', model: 'm', condition: cond('t2') });
-    const result = await run(engine([two(spy, ['/revenue'])]), [r]);
+    const result = await run(engine([two(spy, ['/revenue'])], {}, declaring()), [r]);
     expect(spy).not.toHaveBeenCalled();
     expect(result.pendingRules[0]).toMatchObject({
       reason: 'UNDETERMINED',
@@ -432,7 +436,7 @@ describe('R23, R24, R28: absent reads', () => {
 
   it('R28: output reads are absent before strata', async () => {
     const r = makeRule({ id: 'R1', model: 'm', condition: cond('t2') });
-    const result = await run(engine([two(() => true, ['/$outputs/risk'])]), [r]);
+    const result = await run(engine([two(() => true, ['/$outputs/risk'])], {}, declaring()), [r]);
     expect(result.pendingRules[0]).toMatchObject({
       reason: 'UNDETERMINED',
       missing: ['/$outputs/risk'],

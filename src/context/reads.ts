@@ -1,5 +1,5 @@
 import { ViewScope } from '../engine/frozenView.js';
-import { parsePointer } from '@run-iq/spec';
+import { EXCEPTION_MODEL, parsePointer } from '@run-iq/spec';
 import type { JsonPointer } from '@run-iq/spec';
 import type { CalculationModel } from '../types/model.js';
 import type { DSLEvaluator } from '../types/dsl.js';
@@ -19,9 +19,13 @@ import { handleThrown } from '../utils/reflect.js';
 export interface ReadsProblem {
   /**
    * `failed`: it threw, or did not return a list; `non-pointer`: an item is not a JSON pointer;
-   * `invalid-path`: an item is a pointer that names nothing to read (a `-` segment).
+   * `invalid-path`: an item is a pointer that names nothing to read (an empty or whole-output
+   * path); `invalid-index`: an item has a `-` segment (D-1), a fault of the rule, not an unknown
+   * read: the rule is pending `INVALID_RULE`.
    */
-  readonly kind: 'failed' | 'non-pointer' | 'invalid-path';
+  readonly kind: 'failed' | 'non-pointer' | 'invalid-path' | 'invalid-index';
+  /** The pointer a `invalid-index` problem names. */
+  readonly pointer?: string;
   /** `listVariables of <dsl|model> for <id@version> ...`, ready for a diagnostic. */
   readonly message: string;
 }
@@ -98,9 +102,19 @@ function computeReads(
   const problems: ReadsProblem[] = [];
   let declared = true;
 
-  const problem = (kind: ReadsProblem['kind'], source: string, what: string): void => {
-    problems.push({ kind, message: clip(`listVariables of ${source} for ${label} ${what}`) });
-    declared = false;
+  const problem = (
+    kind: ReadsProblem['kind'],
+    source: string,
+    what: string,
+    pointer?: string,
+  ): void => {
+    problems.push({
+      kind,
+      message: clip(`listVariables of ${source} for ${label} ${what}`),
+      ...(pointer === undefined ? {} : { pointer }),
+    });
+    // An index `-` is the rule's fault, not an unknown read: it does not make the reads unknown.
+    if (kind !== 'invalid-index') declared = false;
   };
 
   const collect = (source: string, ask: () => unknown, origin: string, scope: ViewScope): void => {
@@ -186,9 +200,10 @@ function computeReads(
       }
       if (segments.includes('-')) {
         problem(
-          'invalid-path',
+          'invalid-index',
           source,
           `returned an invalid path: ${String(item)} ('-' is not an index)`,
+          String(item),
         );
         continue;
       }
@@ -213,7 +228,10 @@ function computeReads(
       );
     }
   }
-  if (model?.listVariables === undefined) declared = false;
+  // An exception carrier reads nothing through its model: it declares nothing and lacks nothing.
+  if (rule.model === EXCEPTION_MODEL) {
+    // no model part
+  } else if (model?.listVariables === undefined) declared = false;
   else {
     const params = rule.params;
     const scope = new ViewScope();

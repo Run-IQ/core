@@ -26,6 +26,7 @@ import { clipFault } from './pluginPort.js';
 import { UnexpectedEngineError } from '../errors/UnexpectedEngineError.js';
 import type { EngineLimits } from '../limits.js';
 import type { Contribution } from './OutputCombiner.js';
+import type { PendingRule } from './ruleOutcome.js';
 import { compareByPriorityThenIdentity, compareRuleIdentity } from './resolveTie.js';
 import {
   declarationKey,
@@ -126,6 +127,7 @@ export class ExecutionPipeline {
     traceBuilder: TraceBuilder,
     shortCircuits: ReadonlyMap<string, ShortCircuit>,
     inputNodes: number,
+    pendingRules: ReadonlyArray<PendingRule> = [],
   ): PipelineResult {
     const outputs = new Map<string, DecisionOutput>();
     const steps: Step[] = [];
@@ -369,6 +371,7 @@ export class ExecutionPipeline {
       });
     }
 
+    this.markUndetermined(outputs, pendingRules);
     const value = outputs.get(DEFAULT_OUTPUT) ?? emptyDefaultOutput();
     outputs.set(DEFAULT_OUTPUT, value);
     const named = Object.fromEntries([...outputs].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
@@ -388,5 +391,47 @@ export class ExecutionPipeline {
       applied: applied.sort(compareByPriorityThenIdentity),
       skipped: skipped.sort((a, b) => compareByPriorityThenIdentity(a.rule, b.rule)),
     };
+  }
+
+  /**
+   * An output fed by at least one pending rule is undetermined, whatever the other contributions
+   * (I5, R12): its value is dropped, its contributors stay, its `pending` lists the ids of the
+   * pending feeders in contribution order. An output with no candidate is created from the first
+   * pending feeder, like a candidate would have been (R13).
+   */
+  private markUndetermined(
+    outputs: Map<string, DecisionOutput>,
+    pendingRules: ReadonlyArray<PendingRule>,
+  ): void {
+    const feeders = new Map<string, Rule[]>();
+    for (const pending of [...pendingRules].sort((a, b) =>
+      compareByPriorityThenIdentity(a.rule, b.rule),
+    )) {
+      const name = outputOf(pending.rule);
+      const list = feeders.get(name);
+      if (list === undefined) feeders.set(name, [pending.rule]);
+      else list.push(pending.rule);
+    }
+    for (const [name, rules] of feeders) {
+      const ids: string[] = [];
+      for (const rule of rules) if (!ids.includes(rule.id)) ids.push(rule.id);
+      const existing = outputs.get(name);
+      if (existing !== undefined) {
+        const { value: _dropped, ...rest } = existing;
+        outputs.set(name, { ...rest, status: 'undetermined', pending: ids });
+        continue;
+      }
+      const [first] = rules;
+      if (first === undefined) continue;
+      const declaration = declarationOf(this.modelRegistry, first);
+      outputs.set(name, {
+        name,
+        type: declaration.type,
+        combine: declaration.combine,
+        status: 'undetermined',
+        contributors: [],
+        pending: ids,
+      });
+    }
   }
 }

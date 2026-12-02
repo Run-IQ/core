@@ -39,13 +39,30 @@ export class PluginSandbox {
     evaluator: DSLEvaluator,
     expression: unknown,
     context: Record<string, unknown>,
-  ): Promise<{ answer: unknown }> {
+    form: 'evaluate' | 'evaluateTruth' = 'evaluate',
+  ): Promise<{ answer: unknown; elapsedMs: number; limitMs: number }> {
     try {
-      return { answer: evaluator.evaluate(expression, context) };
+      // The call is timed with the global clock, read when the call is made (M2, D-10): an
+      // answer that came back past `timeout.dsl` is discarded by the caller. A call that throws
+      // is a fault whatever its duration.
+      const start = performance.now();
+      const answer =
+        form === 'evaluateTruth'
+          ? this.truthOf(evaluator)(expression, context)
+          : evaluator.evaluate(expression, context);
+      return { answer, elapsedMs: performance.now() - start, limitMs: this.dslTimeout };
     } catch (error) {
       handleThrown(error);
       throw new DSLEvaluationError(evaluator.dsl, error);
     }
+  }
+
+  private truthOf(evaluator: DSLEvaluator): NonNullable<DSLEvaluator['evaluateTruth']> {
+    const truth = evaluator.evaluateTruth;
+    if (typeof truth !== 'function') {
+      throw new TypeError(`DSL evaluator "${evaluator.dsl}" has no evaluateTruth`);
+    }
+    return truth.bind(evaluator);
   }
 
   private withTimeout<T>(
