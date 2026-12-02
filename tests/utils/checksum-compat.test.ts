@@ -106,6 +106,12 @@ describe('checksum compatibility with @run-iq/spec', () => {
     }
   });
 
+  it('refuses a stored row with a repository column outside the rule definition', () => {
+    const raw = JSON.parse(JSON.stringify(sealedRule())) as Record<string, unknown>;
+    raw.selectedByRepository = 'tenant-1';
+    expect(() => hydrateRule(raw)).toThrow(/unknown rule field: selectedByRepository/);
+  });
+
   it.each([
     ['a date-time without a zone', { effectiveFrom: '2025-01-01T00:00:00' }],
     ['an empty window', { effectiveUntil: '2025-01-01' }],
