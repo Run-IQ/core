@@ -9,6 +9,7 @@ import { describeValue } from '../utils/json.js';
 import { ruleLabel } from '../utils/values.js';
 import { sumNumbers } from '@run-iq/spec';
 import { isSpecError } from '../utils/brand.js';
+import { handleThrown } from '../utils/reflect.js';
 import { compareByPriorityThenIdentity, compareRuleIdentity, resolveTie } from './resolveTie.js';
 import { describeMismatch, readContribution, readOutputValue } from './outputDeclaration.js';
 import { pendingRule } from './ruleOutcome.js';
@@ -250,6 +251,7 @@ export const OutputCombiner = {
         try {
           total = sumNumbers(numbers, atOutput);
         } catch (error) {
+          handleThrown(error);
           if (!isSpecError(error) || error.code !== 'INVALID_NUMBER') throw error;
           const ids = [...valid].sort((a, b) => compareRuleIdentity(a.rule, b.rule));
           throw new OutputNotFiniteError(name, idsOf(ids));
