@@ -222,9 +222,16 @@ describe('V2: undefined is not a JSON value', () => {
 
   it('Vu: an undefined member of a rule excludes that rule, with the pointer', async () => {
     const rule = { ...tax(), params: { rate: 5, note: undefined } } as unknown as Rule;
-    const result = await build([]).engine.evaluate([rule], makeInput());
-    expect(result.skippedRules[0]?.reason).toBe('INVALID_RULE');
-    expect(result.skippedRules[0]?.detail).toContain('/params/note is not JSON: undefined');
+    const result = await build([], { onChecksumMismatch: 'skip' }).engine.evaluate(
+      [rule],
+      makeInput(),
+    );
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toBe(
+      'INVALID_RULE: Invalid rule tax@1: /params/note is not JSON: undefined',
+    );
+    expect(result.pendingRules[0]?.proofDetail).toMatch(/^INVALID_RULE: rule tax@1 is malformed/);
   });
 });
 
@@ -456,11 +463,15 @@ describe('V6: nothing that is not plain data reaches the record', () => {
   it('W1: an invalid Date in params excludes the rule and is a string in the record', async () => {
     const valid = makeRule({ id: 'bad', model: 'flat', params: { rate: 1 } });
     const rule = { ...valid, params: { rate: 1, at: new Date(NaN) } } as unknown as Rule;
-    const built = build([]);
+    const built = build([], { onChecksumMismatch: 'skip' });
     const result = await built.engine.evaluate([rule], makeInput());
-    expect(result.skippedRules[0]?.reason).toBe('INVALID_RULE');
-    expect(result.skippedRules[0]?.detail).toContain('/params/at is an invalid Date');
-    const held = (result.skippedRules[0]?.rule.params as { at: unknown }).at;
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toBe(
+      'INVALID_RULE: Invalid rule bad@1: /params/at is an invalid Date',
+    );
+    expect(result.pendingRules[0]?.proofDetail).toMatch(/^INVALID_RULE: rule bad@1 is malformed/);
+    const held = (result.pendingRules[0]?.rule.params as { at: unknown }).at;
     expect(held).toBe('<invalid Date>');
     const record = JSON.stringify(built.saved[0]);
     expect(record).not.toContain('NotPlain');
@@ -470,10 +481,14 @@ describe('V6: nothing that is not plain data reaches the record', () => {
   it('W4: an invalid effectiveFrom excludes the rule the same way', async () => {
     const rule = makeRule({ id: 'bad', model: 'flat', params: { rate: 1 } });
     const broken = { ...rule, effectiveFrom: new Date(NaN) } as unknown as Rule;
-    const built = build([]);
+    const built = build([], { onChecksumMismatch: 'skip' });
     const result = await built.engine.evaluate([broken], makeInput());
-    expect(result.skippedRules[0]?.reason).toBe('INVALID_RULE');
-    expect(result.skippedRules[0]?.detail).toContain('/effectiveFrom is an invalid Date');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toBe(
+      'INVALID_RULE: Invalid rule bad@1: /effectiveFrom is an invalid Date',
+    );
+    expect(result.pendingRules[0]?.proofDetail).toMatch(/^INVALID_RULE: rule bad@1 is malformed/);
     expect(JSON.stringify(built.saved[0])).not.toContain('NotPlain');
   });
 

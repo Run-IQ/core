@@ -254,12 +254,14 @@ describe('S1: nothing is kept by reference; one definition of plain', () => {
       v = 1;
     }
     const box = new Box();
-    const built = build([]);
+    const built = build([], { onChecksumMismatch: 'skip' });
     const result = await built.engine.evaluate(
       [{ ...tax(), params: { rate: 1, box } } as Rule],
       makeInput(),
     );
-    const kept = (result.skippedRules[0]!.rule.params as { box?: unknown }).box;
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]!.detail).toMatch(/^INVALID_RULE: Invalid rule tax@1: /);
+    const kept = (result.pendingRules[0]!.rule.params as { box?: unknown }).box;
     expect(kept).not.toBe(box);
     expect(Object.isFrozen(box)).toBe(false);
   });
@@ -488,7 +490,12 @@ describe('S5: writes are trapped and classified by class, never by message', () 
       [makeRule({ id: 'd', model: 'm', condition: { dsl: 'slow', value: { y: 1 } } })],
       makeInput(),
     );
-    expect(result.skippedRules[0]!.reason).toBe('DSL_ERROR');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]!.reason).toBe('ERROR');
+    expect(result.pendingRules[0]!.detail).toMatch(/^DSL_ERROR: /);
+    expect(result.pendingRules[0]!.proofDetail).toBe(
+      'DSL_ERROR: condition of d@1 wrote to its input',
+    );
   });
 });
 
@@ -560,7 +567,12 @@ describe('S7: the registries are fixed for the evaluation', () => {
       [makeRule({ id: 'd', model: 'm', condition: { dsl: 'late', value: null } })],
       makeInput(),
     );
-    expect(result.skippedRules[0]).toMatchObject({ reason: 'DSL_NOT_FOUND' });
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]).toMatchObject({
+      reason: 'ERROR',
+      detail: 'DSL_NOT_FOUND: DSL not found: late',
+      proofDetail: 'DSL_NOT_FOUND: condition of d@1 names DSL late, not registered',
+    });
   });
 
   it('J2: a hook replacing a model through getAll() changes nothing', async () => {

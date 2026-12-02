@@ -321,14 +321,18 @@ describe('T9: what is not plain is refused where it is read, with its pointer', 
     class Box {
       v = 1;
     }
-    const built = build([]);
+    const built = build([], { onChecksumMismatch: 'skip' });
     const result = await built.engine.evaluate(
       [{ ...tax(), params: { rate: 1, b: new Box() } } as Rule],
       makeInput(),
     );
-    const skip = result.skippedRules[0]!;
-    expect(skip.reason).toBe('INVALID_RULE');
-    expect(skip.detail).toBe('Invalid rule tax@1: /params/b is not a plain object: Box');
+    expect(result.skippedRules).toEqual([]);
+    const skip = result.pendingRules[0]!;
+    expect(skip.reason).toBe('ERROR');
+    expect(skip.detail).toBe(
+      'INVALID_RULE: Invalid rule tax@1: /params/b is not a plain object: Box',
+    );
+    expect(skip.proofDetail).toMatch(/^INVALID_RULE: rule tax@1 is malformed/);
     expect(JSON.stringify(built.saved[0]!.rulesSnapshot)).not.toContain('description');
     expect(typeof (skip.rule.params as { b: unknown }).b).toBe('string');
   });

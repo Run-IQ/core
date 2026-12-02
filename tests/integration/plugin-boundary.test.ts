@@ -220,7 +220,11 @@ describe('R3: $dimensions cannot be rewritten by a DSL', () => {
       makeInput({ meta: { tenantId: 't', dimensions: { region: ['TG', 'BJ'] } } }),
     );
     expect(result.appliedRules.map((r) => r.id)).toEqual(['b']);
-    expect(result.skippedRules.find((s) => s.rule.id === 'a')?.reason).toBe('DSL_ERROR');
+    expect(result.skippedRules).toEqual([]);
+    const pending = result.pendingRules.find((p) => p.rule.id === 'a');
+    expect(pending?.reason).toBe('ERROR');
+    expect(pending?.detail).toMatch(/^DSL_ERROR: /);
+    expect(pending?.proofDetail).toBe('DSL_ERROR: condition of a@1 wrote to its input');
     expect(built.saved[0]!.inputSnapshot.meta.dimensions).toEqual({ region: ['TG', 'BJ'] });
   });
 });
@@ -254,12 +258,34 @@ describe('R4: a label that left the evaluation cannot come back with other conte
     ]);
     await expectHookFailure(built, error);
   });
-  it('a source rule with a tampered checksum, re-added', async () => {
+  it('a source rule with a tampered checksum, re-added (skip mode)', async () => {
     const tampered = { ...tax(), checksum: 'f'.repeat(64) } as Rule;
-    const built = build([
-      pluginWith('h', { beforeEvaluate: (input, rules) => ({ input, rules: [...rules, tax(5)] }) }),
-    ]);
+    const built = build(
+      [
+        pluginWith('h', {
+          beforeEvaluate: (input, rules) => ({ input, rules: [...rules, tax(5)] }),
+        }),
+      ],
+      { onChecksumMismatch: 'skip' },
+    );
     await expectHookFailure(built, await failure(built, [tampered]));
+  });
+  it('a source rule with a tampered checksum is refused before any hook (default throw)', async () => {
+    const tampered = { ...tax(), checksum: 'f'.repeat(64) } as Rule;
+    let hookRuns = 0;
+    const built = build([
+      pluginWith('h', {
+        beforeEvaluate: (input, rules) => {
+          hookRuns += 1;
+          return { input, rules: [...rules, tax(5)] };
+        },
+      }),
+    ]);
+    const error = await failure(built, [tampered]);
+    expect(error).toBeInstanceOf(ValidationError);
+    expect((error as ValidationError).message).toBe('Checksum mismatch for rule tax@1');
+    expect(hookRuns).toBe(0);
+    expect(built.saved).toEqual([]);
   });
 });
 
@@ -641,11 +667,13 @@ describe('R14 and R15: what the caller holds, and what the result holds', () => 
       v = 1;
     }
     const box = new Box();
-    const built = build([]);
-    // Spec cannot checksum a class instance: the rule is refused, and the box stays the caller's.
+    const built = build([], { onChecksumMismatch: 'skip' });
+    // Spec cannot checksum a class instance: the rule is pending, and the box stays the caller's.
     const rule = { ...tax(), params: { rate: 1, box } } as Rule;
     const result = await built.engine.evaluate([rule], makeInput());
-    expect(result.skippedRules.map((s) => s.reason)).toEqual(['INVALID_RULE']);
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules.map((p) => p.reason)).toEqual(['ERROR']);
+    expect(result.pendingRules[0]?.detail).toMatch(/^INVALID_RULE: Invalid rule tax@1: /);
     expect(Object.isFrozen(box)).toBe(false);
   });
 
@@ -683,21 +711,29 @@ describe('R16: Dates at the rule copier boundary', () => {
     const bad = makeRule({ id: 'bad', model: 'flat', params: { rate: 1 } });
     (bad.params as Record<string, unknown>).date = vm.runInNewContext('new Date(0)');
     const good = makeRule({ id: 'good', model: 'flat', params: { rate: 7 } });
-    const built = build([
-      pluginWith('h', {
-        beforeEvaluate: (input, rules) => ({ input, rules }),
-      }),
-    ]);
+    const built = build(
+      [
+        pluginWith('h', {
+          beforeEvaluate: (input, rules) => ({ input, rules }),
+        }),
+      ],
+      { onChecksumMismatch: 'skip' },
+    );
 
     const result = await built.engine.evaluate([bad, good], makeInput());
 
     expect(result.appliedRules.map((rule) => rule.id)).toEqual(['good']);
-    expect(result.skippedRules).toEqual([
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules).toEqual([
       expect.objectContaining({
         rule: expect.objectContaining({ id: 'bad' }),
-        reason: 'INVALID_RULE',
+        reason: 'ERROR',
+        detail: expect.stringMatching(/^INVALID_RULE: Invalid rule bad@1: \/params\/date /),
+        proofDetail: expect.stringMatching(/^INVALID_RULE: rule bad@1 is malformed/),
       }),
     ]);
+    expect(result.outputs['value']).toMatchObject({ status: 'undetermined', pending: ['bad'] });
+    expect(result.value).toBeUndefined();
   });
 
   it('fails a hook that adds a rule carrying a foreign Date', async () => {

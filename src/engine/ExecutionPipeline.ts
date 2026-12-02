@@ -417,8 +417,14 @@ export class ExecutionPipeline {
       for (const rule of rules) if (!ids.includes(rule.id)) ids.push(rule.id);
       const existing = outputs.get(name);
       if (existing !== undefined) {
-        const { value: _dropped, ...rest } = existing;
-        outputs.set(name, { ...rest, status: 'undetermined', pending: ids });
+        // The value is dropped: an undetermined output has no `value` key.
+        const rest: Record<string, unknown> = { ...existing };
+        delete rest['value'];
+        outputs.set(name, {
+          ...(rest as unknown as DecisionOutput),
+          status: 'undetermined',
+          pending: ids,
+        });
         continue;
       }
       const [first] = rules;

@@ -308,7 +308,9 @@ describe('AE4: a refused write taints the call even when the plugin catches it',
     expect(result.skippedRules).toEqual([]);
     expect(result.pendingRules[0]?.reason).toBe('ERROR');
     expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
-    expect(result.pendingRules[0]?.proofDetail).toBe('DSL_ERROR: condition of d@1 wrote to its input');
+    expect(result.pendingRules[0]?.proofDetail).toBe(
+      'DSL_ERROR: condition of d@1 wrote to its input',
+    );
   });
 });
 
@@ -677,7 +679,9 @@ describe('AG2: a write made while the engine reads the returned value, and caugh
     expect(result.skippedRules).toEqual([]);
     expect(result.pendingRules[0]?.reason).toBe('ERROR');
     expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
-    expect(result.pendingRules[0]?.proofDetail).toBe('DSL_ERROR: condition of d@1 XX');
+    expect(result.pendingRules[0]?.proofDetail).toBe(
+      'DSL_ERROR: condition of d@1 wrote to its input',
+    );
     expect(result.appliedRules).toEqual([]);
   });
 

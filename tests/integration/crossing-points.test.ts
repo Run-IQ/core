@@ -508,10 +508,45 @@ const harness: Harness = {
       expect(reads.problems[0]?.message).toContain('/1');
     },
   },
+
+  'CalculationModel.listVariables': {
+    oversized: async () => {
+      const m = model('one', { listVariables: () => ['/' + BIG] });
+      const crossing = {
+        limits: resolveLimits({ maxStringLength: 100 }),
+        budget: new Budget('maxHookLeaves', 1_000_000),
+      };
+      const rule = makeRule({ id: 'c', model: 'one' });
+      const error = await outcome(() => readsOf(rule, undefined, m, crossing));
+      expect(error).toBeInstanceOf(EngineLimitError);
+      expect(error).toMatchObject({ limit: 'maxStringLength' });
+    },
+    forged: async () => {
+      const fake = forged();
+      const m = model('one', {
+        listVariables: () => {
+          throw fake;
+        },
+      });
+      const rule = makeRule({ id: 'c', model: 'one' });
+      const reads = readsOf(rule, undefined, m);
+      expect(reads.problems[0]?.kind).toBe('failed');
+    },
+    hidden: async () => {
+      const m = model('one', { listVariables: () => ['/a', undefined] as never });
+      const rule = makeRule({ id: 'c', model: 'one' });
+      const reads = readsOf(rule, undefined, m);
+      expect(reads.problems[0]?.kind).toBe('failed');
+      expect(reads.problems[0]?.message).toContain('/1');
+    },
+  },
 };
 
 /** A three-valued DSL: the engine calls `evaluateTruth` and never `evaluate`. */
-const threeValued = (name: string, evaluateTruth: DSLEvaluator['evaluateTruth']): DSLEvaluator => ({
+const threeValued = (
+  name: string,
+  evaluateTruth: NonNullable<DSLEvaluator['evaluateTruth']>,
+): DSLEvaluator => ({
   dsl: name,
   version: '1.0.0',
   capabilities: { exactDecimals: false, threeValued: true },
@@ -625,6 +660,16 @@ const thenables: Partial<Record<PluginCallback, () => Promise<void>>> = {
       promising,
     ]).evaluate([rule], makeInput());
     expect(result.diagnostics.map((d) => d.message).join(' ')).toContain('returned a promise');
+  },
+  'CalculationModel.listVariables': async () => {
+    const promising = model('one', { listVariables: rejecting as never });
+    const rule = makeRule({ id: 'c', model: 'one' });
+    const result = await engine([plugin('m', { onInit: registering(promising) })], {}, []).evaluate(
+      [rule],
+      makeInput(),
+    );
+    expect(result.diagnostics.map((d) => d.message).join(' ')).toContain('returned a promise');
+    expect(result.readsUndeclared).toEqual(['c@1']);
   },
 };
 

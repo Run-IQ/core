@@ -42,6 +42,12 @@ const only = (result: Awaited<ReturnType<typeof run>>, id: string) => {
   return skip as NonNullable<typeof skip>;
 };
 
+const pendingOf = (result: Awaited<ReturnType<typeof run>>, id: string) => {
+  const pending = result.pendingRules.find((p) => p.rule.id === id);
+  expect(pending, `${id} is pending`).toBeDefined();
+  return pending as NonNullable<typeof pending>;
+};
+
 describe('R44: the proofDetail of each skip row', () => {
   it("INACTIVE_DATE: the rule's own bounds, never the date of the input", async () => {
     const result = await run(
@@ -168,8 +174,11 @@ describe('R44: the proofDetail of each skip row', () => {
   it('the malformed-rule rows carry the cause and the label only', async () => {
     const bad = { ...makeRule({ id: 'bad', model: 'm' }), checksum: 'f'.repeat(64) };
     const result = await run([bad], makeInput(), { onChecksumMismatch: 'skip' });
-    expect(only(result, 'bad').proofDetail).toBe(
-      'CHECKSUM_MISMATCH: the checksum of bad@1 does not match its content',
+    expect(result.skippedRules).toEqual([]);
+    expect(pendingOf(result, 'bad').reason).toBe('ERROR');
+    expect(pendingOf(result, 'bad').detail).toMatch(/^CHECKSUM_MISMATCH: /);
+    expect(pendingOf(result, 'bad').proofDetail).toBe(
+      'CHECKSUM_MISMATCH: checksum of bad@1 does not match its content',
     );
   });
 
@@ -186,12 +195,22 @@ describe('R44: the proofDetail of each skip row', () => {
         meta: { tenantId: 't', tags: [SECRET], dimensions: { country: SECRET } },
       }),
     );
-    expect(result.skippedRules.length).toBeGreaterThanOrEqual(4);
+    expect(result.skippedRules.length).toBeGreaterThanOrEqual(3);
+    expect(result.pendingRules.map((p) => p.rule.id)).toEqual(['nodsl']);
     for (const skip of result.skippedRules) {
       expect(typeof skip.proofDetail, skip.rule.id).toBe('string');
       expect(skip.proofDetail.length).toBeGreaterThan(0);
     }
-    expect(JSON.stringify(result.skippedRules.map((s) => s.proofDetail))).not.toContain(SECRET);
+    for (const pending of result.pendingRules) {
+      expect(typeof pending.proofDetail, pending.rule.id).toBe('string');
+      expect(pending.proofDetail.length).toBeGreaterThan(0);
+    }
+    expect(
+      JSON.stringify([
+        ...result.skippedRules.map((s) => s.proofDetail),
+        ...result.pendingRules.map((p) => p.proofDetail),
+      ]),
+    ).not.toContain(SECRET);
   });
 });
 
@@ -249,7 +268,7 @@ describe('R6: the outputs carry a status and a list of pending rules', () => {
   });
 });
 
-describe('R44: the proofDetail of the faults that become pending in the next sub-PR', () => {
+describe('R44: the proofDetail of the faults that make a rule pending', () => {
   const strictModel = {
     name: 'strict',
     version: '1.0.0',
@@ -310,9 +329,11 @@ describe('R44: the proofDetail of the faults that become pending in the next sub
       ...makeRule({ id: 'odd', model: 'm' }),
       params: { x: new Map() },
     } as unknown as Rule;
-    const malformed = await run([odd]);
-    expect(only(malformed, 'odd').reason).toBe('INVALID_RULE');
-    expect(only(malformed, 'odd').proofDetail).toMatch(
+    const malformed = await run([odd], makeInput(), { onChecksumMismatch: 'skip' });
+    expect(malformed.skippedRules).toEqual([]);
+    expect(pendingOf(malformed, 'odd').reason).toBe('ERROR');
+    expect(pendingOf(malformed, 'odd').detail).toMatch(/^INVALID_RULE: Invalid rule odd@1: /);
+    expect(pendingOf(malformed, 'odd').proofDetail).toMatch(
       /^INVALID_RULE: rule odd@1 is malformed at \/params\/x$/,
     );
     // (makeRule refuses an empty window itself: the rule is built valid, then its end is moved)
@@ -320,9 +341,10 @@ describe('R44: the proofDetail of the faults that become pending in the next sub
       ...makeRule({ id: 'win', model: 'm', effectiveFrom: new Date('2026-01-01T00:00:00Z') }),
       effectiveUntil: '2025-01-01T00:00:00.000Z',
     } as unknown as Rule;
-    const window = await run([backwards]);
-    expect(only(window, 'win').reason).toBe('INVALID_RULE');
-    expect(only(window, 'win').proofDetail).toMatch(
+    const window = await run([backwards], makeInput(), { onChecksumMismatch: 'skip' });
+    expect(window.skippedRules).toEqual([]);
+    expect(pendingOf(window, 'win').reason).toBe('ERROR');
+    expect(pendingOf(window, 'win').proofDetail).toMatch(
       /^INVALID_RULE: rule win@1 (has an invalid window \([A-Z_]+\)|is malformed \([A-Z_]+\))$/,
     );
   });
@@ -357,7 +379,12 @@ describe('R44: the proofDetail of the faults that become pending in the next sub
     const noDsl = await run([
       makeRule({ id: 'n', model: 'm', condition: { dsl: 'missing', value: {} } }),
     ]);
-    expect(only(noDsl, 'n').proofDetail).toBe('DSL_NOT_FOUND: DSL missing is not registered');
+    expect(noDsl.skippedRules).toEqual([]);
+    expect(pendingOf(noDsl, 'n').reason).toBe('ERROR');
+    expect(pendingOf(noDsl, 'n').detail).toBe('DSL_NOT_FOUND: DSL not found: missing');
+    expect(pendingOf(noDsl, 'n').proofDetail).toBe(
+      'DSL_NOT_FOUND: condition of n@1 names DSL missing, not registered',
+    );
   });
 
   it('a DSL that throws: the cause, the label and the DSL, never its message', async () => {
@@ -375,9 +402,10 @@ describe('R44: the proofDetail of the faults that become pending in the next sub
         dsls: [throwing],
       },
     );
-    expect(only(result, 'd').reason).toBe('DSL_ERROR');
-    expect(only(result, 'd').proofDetail).toBe(
-      'DSL_ERROR: the condition of d@1 failed in DSL boom',
-    );
+    expect(result.skippedRules).toEqual([]);
+    expect(pendingOf(result, 'd').reason).toBe('ERROR');
+    expect(pendingOf(result, 'd').detail).toMatch(/^DSL_ERROR: /);
+    expect(pendingOf(result, 'd').proofDetail).toBe('DSL_ERROR: condition of d@1 threw');
+    expect(pendingOf(result, 'd').proofDetail).not.toContain(SECRET);
   });
 });

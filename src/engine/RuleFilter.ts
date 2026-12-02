@@ -360,16 +360,14 @@ export class RuleFilter {
     }
 
     const views = new ViewScope();
-    let answer: unknown;
-    let elapsedMs = 0;
-    let limitMs = 0;
+    let ran: Awaited<ReturnType<PluginSandbox['runDSL']>>;
     try {
-      ({ answer, elapsedMs, limitMs } = await this.sandbox.runDSL(
+      ran = await this.sandbox.runDSL(
         evaluator,
         views.trapped(rule.condition.value),
         views.trapped(scope.context),
         threeValued ? 'evaluateTruth' : 'evaluate',
-      ));
+      );
     } catch (error) {
       handleThrown(error);
       const text = isEngineErrorNamed(error, 'DSLEvaluationError')
@@ -395,6 +393,7 @@ export class RuleFilter {
         `condition of ${label} wrote to its input`,
       );
     }
+    const { answer, elapsedMs, limitMs } = ran;
     // A verdict that came back past `timeout.dsl` is discarded (M2, D-10).
     if (elapsedMs > limitMs) {
       return faulted(

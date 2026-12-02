@@ -852,10 +852,10 @@ export const CROSSING_POINTS: Readonly<Record<PluginCallback, CrossingPoint>> = 
   },
   'CalculationModel.describeParams': { called: false, contract: 'none', reads: 'nothing calls it' },
   'CalculationModel.listVariables': {
-    called: false,
-    contract: 'none',
+    called: true,
+    contract: 'sync',
     reads:
-      'the engine never asks a model during evaluate (9M1 does); the exported readsOf can, and reads the answer through readBounded (text against the one budget)',
+      'readsOf, asked once per rule that reaches the condition stage: the answer through readBounded (text against the one budget); a throw or a non-list is a problem naming it, and the rule is in readsUndeclared',
   },
   'DSLEvaluator.evaluate': {
     called: true,

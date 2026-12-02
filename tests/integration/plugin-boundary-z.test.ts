@@ -158,9 +158,14 @@ describe('Z1: an engine error a plugin built is a plugin fault', () => {
       }),
     ];
     const result = await build([], {}, [dsl, huge]).evaluate(rules, makeInput());
-    const reasons = result.skippedRules.map((skip) => skip.reason);
-    expect(reasons).toEqual(['DSL_ERROR', 'DSL_ERROR']);
-    for (const skip of result.skippedRules) expect(skip.detail?.length).toBeLessThan(1300);
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules.map((pending) => pending.reason)).toEqual(['ERROR', 'ERROR']);
+    for (const pending of result.pendingRules) {
+      // A forged timeout is the DSL's own throw: DSL_ERROR, never TIMEOUT.
+      expect(pending.detail).toMatch(/^DSL_ERROR: /);
+      expect(pending.proofDetail).toMatch(/^DSL_ERROR: condition of \w+@1 threw$/);
+      expect(pending.detail.length).toBeLessThan(1300);
+    }
   });
 
   it('Za10: the texts of many DSL faults are weighed against the one budget', async () => {
@@ -573,8 +578,12 @@ describe('Z10: survivors and the rest of the table', () => {
       ],
       makeInput(),
     );
-    expect(result.skippedRules[0]?.detail?.length).toBeLessThan(1300);
-    expect(result.skippedRules[0]?.detail).toMatch(/clipped|characters\)/);
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
+    expect(result.pendingRules[0]?.detail.length).toBeLessThan(1300);
+    expect(result.pendingRules[0]?.detail).toMatch(/clipped|characters\)/);
+    expect(result.pendingRules[0]?.proofDetail).toBe('DSL_ERROR: condition of w@1 threw');
   });
 
   it('the port is closed outside a call: nothing is left reading', () => {
