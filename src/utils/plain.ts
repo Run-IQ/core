@@ -12,10 +12,11 @@ import {
   OBJECT_PROTOTYPE,
   getOwnPropertyDescriptor,
   getPrototypeOf,
+  DATE_PROTOTYPE,
+  isDate,
   isProxy,
   ownData,
   ownKeys,
-  timeOf,
 } from './reflect.js';
 
 /** The function `proto.constructor` names, by own data descriptors only, when it is `name` of `proto`. */
@@ -50,11 +51,10 @@ export function isArrayPrototype(proto: unknown): boolean {
   return constructorNamed(proto, 'Array') && isForeignObjectPrototype(getPrototypeOf(proto));
 }
 
-/** True for a `Date` of any realm: the brand check (its internal slot), not the prototype. */
+/** True for a spec Date: its internal slot and this realm's Date.prototype, in one step. */
 export function isDateObject(value: object): boolean {
   try {
-    timeOf(value);
-    return true;
+    return isDate(value) && getPrototypeOf(value) === DATE_PROTOTYPE;
   } catch (thrown) {
     handleThrown(thrown);
     return false;
