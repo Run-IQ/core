@@ -679,7 +679,7 @@ describe('R16: a Date slot under another prototype is not copied as an object', 
 });
 
 describe('R16: Dates at the rule copier boundary', () => {
-  it('lets a plugin return the valid rule while the Date rule is excluded', async () => {
+  it('excludes a caller rule carrying a foreign Date and applies the other', async () => {
     const bad = makeRule({ id: 'bad', model: 'flat', params: { rate: 1 } });
     (bad.params as Record<string, unknown>).date = vm.runInNewContext('new Date(0)');
     const good = makeRule({ id: 'good', model: 'flat', params: { rate: 7 } });
@@ -698,6 +698,23 @@ describe('R16: Dates at the rule copier boundary', () => {
         reason: 'INVALID_RULE',
       }),
     ]);
+  });
+
+  it('fails a hook that adds a rule carrying a foreign Date', async () => {
+    const added = makeRule({ id: 'added', model: 'flat', params: { rate: 1 } });
+    (added.params as Record<string, unknown>).date = vm.runInNewContext('new Date(0)');
+    const built = build([
+      pluginWith('h', {
+        beforeEvaluate: (input, rules) => ({ input, rules: [...rules, added] }),
+      }),
+    ]);
+
+    const error = await expectHookFailure(built, await failure(built));
+
+    expect(error.cause).toMatchObject({
+      message:
+        'plugin h added rule added@1: Invalid rule added@1: /params/date is not a plain object: a Date with a foreign prototype',
+    });
   });
 
   it('refuses a cross-realm Date with its pointer', () => {
