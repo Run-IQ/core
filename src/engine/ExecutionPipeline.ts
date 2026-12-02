@@ -181,7 +181,7 @@ export class ExecutionPipeline {
             rule,
             reason: 'OUTPUT_MISMATCH',
             detail: `output ${name} must be a number: ${ruleLabel(rule)} declares it ${describeDeclaration(declaration)}`,
-            proofDetail: `OUTPUT_MISMATCH: output ${name} must be a number and ${ruleLabel(rule)} declares another type`,
+            proofDetail: `OUTPUT_MISMATCH: output ${name} must be a number: ${ruleLabel(rule)} declares it ${describeDeclaration(declaration)}`,
           });
         } else {
           declared.push({ rule, declaration });
@@ -201,7 +201,7 @@ export class ExecutionPipeline {
             rule,
             reason: 'OUTPUT_MISMATCH',
             detail: `rules feeding output ${name} declare it differently: ${described}`,
-            proofDetail: `OUTPUT_MISMATCH: the rules feeding output ${name} declare it differently`,
+            proofDetail: `OUTPUT_MISMATCH: rules feeding output ${name} declare it differently: ${described}`,
           });
         }
         continue;
@@ -266,7 +266,7 @@ export class ExecutionPipeline {
               rule,
               reason: 'MODEL_ERROR',
               detail: clipFault(error.message),
-              proofDetail: `MODEL_ERROR: model ${rule.model} of ${ruleLabel(rule)} returned a value past a size limit`,
+              proofDetail: `MODEL_ERROR: model ${rule.model} of ${ruleLabel(rule)} returned an output past ${error.limit}`,
             });
             continue;
           }

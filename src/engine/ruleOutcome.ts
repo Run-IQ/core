@@ -51,3 +51,11 @@ export function charsOfOutcomes(
   }
   return chars;
 }
+
+/** What the engine weighs of a result's outcomes before the record is serialized (R47). */
+export function charsOfResultOutcomes(result: {
+  readonly skippedRules: ReadonlyArray<{ readonly proofDetail: string }>;
+  readonly pendingRules: ReadonlyArray<PendingRule>;
+}): number {
+  return charsOfOutcomes(result.skippedRules, result.pendingRules);
+}

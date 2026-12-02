@@ -1,4 +1,4 @@
-import { charsOfOutcomes } from './ruleOutcome.js';
+import { charsOfResultOutcomes } from './ruleOutcome.js';
 import { canonicalize } from '@run-iq/spec';
 import type { JsonValue } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
@@ -683,7 +683,7 @@ export class PPEEngine {
       currentInputChars,
       trace.steps.length,
       budget.recordChars,
-      charsOfOutcomes(result.skippedRules, result.pendingRules),
+      charsOfResultOutcomes(result),
     );
 
     // Step 10: Snapshot — use the rules that actually executed (post-plugin)

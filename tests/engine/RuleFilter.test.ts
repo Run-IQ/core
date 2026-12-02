@@ -205,7 +205,7 @@ describe('RuleFilter', () => {
       expect(result.skipped).toEqual([
         {
           rule: bad,
-          proofDetail: expect.any(String),
+          proofDetail: 'INVALID_RULE: rule bad@1 has an invalid window (INVALID_DATE)',
           reason: 'INVALID_RULE',
           detail:
             'Invalid rule bad@1: INVALID_DATE: effectiveUntil must be a Date, a civil date YYYY-MM-DD or an instant YYYY-MM-DDTHH:MM:SS[.sss] with Z or ±HH:MM, in the years 0000 to 9999; got an invalid Date',
@@ -231,7 +231,7 @@ describe('RuleFilter', () => {
       expect(result.skipped).toEqual([
         {
           rule: paris,
-          proofDetail: expect.any(String),
+          proofDetail: 'INVALID_RULE: rule paris@1 has an invalid window (INVALID_DATE)',
           reason: 'INVALID_RULE',
           detail:
             'Invalid rule paris@1: INVALID_DATE: isEffectiveAt knows UTC and ±HH:MM offsets only: use windowContains with a calendar for "Europe/Paris"',
@@ -459,7 +459,8 @@ describe('RuleFilter', () => {
         expect(result.skipped).toEqual([
           {
             rule,
-            proofDetail: expect.any(String),
+            proofDetail:
+              'INVALID_RULE: rule r1@1 has an invalid dimension country (INVALID_REFERENTIAL)',
             reason: 'INVALID_RULE',
             detail:
               'Invalid rule r1@1: dimension country: INVALID_REFERENTIAL: unknown referential ue',

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ERROR_CAUSES as specCauses } from '@run-iq/spec';
 import * as core from '../../src/index.js';
-import { charsOfOutcomes } from '../../src/engine/ruleOutcome.js';
+import { charsOfOutcomes, charsOfResultOutcomes } from '../../src/engine/ruleOutcome.js';
 import { PPEEngine } from '../../src/engine/PPEEngine.js';
 import { SnapshotSerializer } from '../../src/snapshot/SnapshotSerializer.js';
 import { makeRule, makeInput, StubModel, InMemorySnapshotAdapter } from '../helpers.js';
@@ -123,6 +123,20 @@ describe('R47: the proofDetail of every skip counts toward the record precheck',
         (error: unknown) => error,
       );
 
+  const UNWEIGHTED_GAP = 30_850;
+  const successful = (): Promise<unknown> =>
+    new PPEEngine({
+      plugins: [
+        {
+          name: 'h',
+          version: '1.0.0',
+          onInit: (c) => c.modelRegistry.register(new StubModel('m', 5)),
+        },
+      ],
+      dsls: [],
+      strict: false,
+    }).evaluate(tagged, makeInput({ meta: { tenantId: 't', tags: ['y'] } }));
+
   it('is refused by the precheck, before the record is serialized', async () => {
     const spy = vi.spyOn(SnapshotSerializer, 'serialize');
     try {
@@ -138,10 +152,15 @@ describe('R47: the proofDetail of every skip counts toward the record precheck',
         if (spy.mock.calls.length > 0 || error === undefined) reached -= 50;
         else break;
       }
-      // The precheck is a lower bound of the record. Weighing the proofDetail of the 30 skips
-      // (about 7000 characters) brings it that much closer: the gap is about 23850 with it and
-      // 30850 without it.
-      expect(passing - reached).toBeLessThan(27_000);
+      // The precheck is a lower bound of the record. Without the outcomes the gap between it and
+      // the record is UNWEIGHTED_GAP (measured on the engine without R47); weighing them closes
+      // exactly their length, to the step of the search.
+      const outcomes = charsOfOutcomes(
+        ((await successful()) as { skippedRules: Array<{ proofDetail: string }> }).skippedRules,
+        [],
+      );
+      expect(outcomes).toBeGreaterThan(6_000);
+      expect(passing - reached).toBeLessThanOrEqual(UNWEIGHTED_GAP - outcomes + 100);
       spy.mockClear();
       expect(await run(reached - 50)).toMatchObject({ limit: 'maxRecordLength' });
       expect(spy).not.toHaveBeenCalled();
@@ -165,5 +184,13 @@ describe('R47: charsOfOutcomes weighs skips, pending proofDetail and missing poi
     expect(charsOfOutcomes([{ proofDetail: 'x' }], [])).toBe(3);
     expect(charsOfOutcomes([], [pending])).toBe(5 + 4 + 5);
     expect(charsOfOutcomes([{ proofDetail: 'x' }], [pending])).toBe(3 + 14);
+    // the engine weighs a result through this function: both lists count
+    expect(
+      charsOfResultOutcomes({
+        skippedRules: [{ proofDetail: 'x' }],
+        pendingRules: [pending],
+      }),
+    ).toBe(3 + 14);
+    expect(charsOfResultOutcomes({ skippedRules: [], pendingRules: [] })).toBe(0);
   });
 });

@@ -62,7 +62,8 @@ describe('OutputCombiner', () => {
       expect(skipped).toEqual([
         {
           rule: b,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: the contribution of b@1 to output flags does not match its declaration',
           reason: 'OUTPUT_MISMATCH',
           detail:
             'output flags: value 1 does not match type number: a count takes a boolean (true is counted)',
@@ -256,7 +257,7 @@ describe('OutputCombiner', () => {
       expect(skipped).toEqual([
         {
           rule: b,
-          proofDetail: expect.any(String),
+          proofDetail: 'tied with a@1 at priority 500; the lowest id@version wins',
           reason: 'RULE_CONFLICT',
           detail: 'output risk: tied with a@1 at priority 500; the lowest id@version wins',
         },
@@ -330,7 +331,8 @@ describe('OutputCombiner', () => {
       expect(skipped).toEqual([
         {
           rule: bad,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: the contribution of bad@1 to output obligations does not match its declaration',
           reason: 'OUTPUT_MISMATCH',
           detail: 'output obligations: value "x" does not match type list',
         },
@@ -372,7 +374,8 @@ describe('OutputCombiner', () => {
       expect(risk.skipped).toEqual([
         {
           rule: medium,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: the contribution of m@1 to output risk does not match its declaration',
           reason: 'OUTPUT_MISMATCH',
           detail: 'output risk: value "severe" does not match type enum (low, medium, high)',
         },
@@ -387,7 +390,8 @@ describe('OutputCombiner', () => {
       expect(sum.skipped).toEqual([
         {
           rule: text,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: the contribution of t@1 to output value does not match its declaration',
           reason: 'OUTPUT_MISMATCH',
           detail: 'output value: value "2" does not match type number',
         },
@@ -455,13 +459,15 @@ describe('OutputCombiner', () => {
       expect(skipped).toEqual([
         {
           rule: i,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: the contribution of i@1 to output value does not match its declaration',
           reason: 'OUTPUT_MISMATCH',
           detail: 'output value: value -Infinity does not match type number',
         },
         {
           rule: n,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: the contribution of n@1 to output value does not match its declaration',
           reason: 'OUTPUT_MISMATCH',
           detail: 'output value: value NaN does not match type number',
         },
@@ -556,31 +562,36 @@ describe('OutputCombiner', () => {
       expect(skipped).toEqual([
         {
           rule: e,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: the contribution of e@1 to output amount does not match its declaration',
           reason: 'OUTPUT_MISMATCH',
           detail: `output amount: value "1e3" ${expected}`,
         },
         {
           rule: f,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: the contribution of f@1 to output amount does not match its declaration',
           reason: 'OUTPUT_MISMATCH',
           detail: `output amount: value 0.1 ${expected}`,
         },
         {
           rule: n,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: the contribution of n@1 to output amount does not match its declaration',
           reason: 'OUTPUT_MISMATCH',
           detail: `output amount: value null ${expected}`,
         },
         {
           rule: t,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: the contribution of t@1 to output amount does not match its declaration',
           reason: 'OUTPUT_MISMATCH',
           detail: `output amount: value "abc" ${expected}`,
         },
         {
           rule: u,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: the contribution of u@1 to output amount does not match its declaration',
           reason: 'OUTPUT_MISMATCH',
           detail: `output amount: value 9007199254740992 ${expected}`,
         },

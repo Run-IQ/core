@@ -172,8 +172,20 @@ describe('ExecutionPipeline', () => {
         'rules feeding output risk declare it differently: ' +
         'a@1 enum/highestPriority (low, high); b@1 string/highestPriority';
       expect(result.skipped).toEqual([
-        { rule: a, proofDetail: expect.any(String), reason: 'OUTPUT_MISMATCH', detail },
-        { rule: b, proofDetail: expect.any(String), reason: 'OUTPUT_MISMATCH', detail },
+        {
+          rule: a,
+          proofDetail:
+            'OUTPUT_MISMATCH: rules feeding output risk declare it differently: a@1 enum/highestPriority (low, high); b@1 string/highestPriority',
+          reason: 'OUTPUT_MISMATCH',
+          detail,
+        },
+        {
+          rule: b,
+          proofDetail:
+            'OUTPUT_MISMATCH: rules feeding output risk declare it differently: a@1 enum/highestPriority (low, high); b@1 string/highestPriority',
+          reason: 'OUTPUT_MISMATCH',
+          detail,
+        },
       ]);
       expect(Object.keys(result.outputs)).toEqual(['value']);
       expect(result.applied.map((r) => r.id)).toEqual(['v']);
@@ -213,7 +225,8 @@ describe('ExecutionPipeline', () => {
       expect(result.skipped).toEqual([
         {
           rule: b,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: the contribution of b@1 to output risk does not match its declaration',
           reason: 'OUTPUT_MISMATCH',
           detail: 'output risk: value "unknown" does not match type enum (low, high)',
         },
@@ -237,13 +250,13 @@ describe('ExecutionPipeline', () => {
       expect(result.skipped).toEqual([
         {
           rule: a,
-          proofDetail: expect.any(String),
+          proofDetail: 'OUTPUT_MISMATCH: output terms of a@1 is not JSON',
           reason: 'OUTPUT_MISMATCH',
           detail: 'output terms: the value is not JSON at $.at (Date)',
         },
         {
           rule: n,
-          proofDetail: expect.any(String),
+          proofDetail: 'OUTPUT_MISMATCH: output value of n@1 is not JSON',
           reason: 'OUTPUT_MISMATCH',
           detail: 'output value: the value is not JSON at $ (NaN)',
         },
@@ -486,6 +499,10 @@ describe('ExecutionPipeline', () => {
         { value: '100', detail: 'output value: value "100" does not match type number' },
         { value: { value: '5' }, detail: 'output value: value "5" does not match type number' },
       ];
+      const proofOf = (detail: string): string =>
+        detail.includes('is not JSON')
+          ? 'OUTPUT_MISMATCH: output value of x@1 is not JSON'
+          : 'OUTPUT_MISMATCH: the contribution of x@1 to output value does not match its declaration';
       for (const { value, detail } of cases) {
         const pipeline = pipelineWith(
           new ValueModel('x', undefined, { x: value }),
@@ -500,7 +517,7 @@ describe('ExecutionPipeline', () => {
           1,
         );
         expect(result.skipped).toEqual([
-          { rule: x, proofDetail: expect.any(String), reason: 'OUTPUT_MISMATCH', detail },
+          { rule: x, proofDetail: proofOf(detail), reason: 'OUTPUT_MISMATCH', detail },
         ]);
         expect(result.outputs.value.value).toBe(2);
       }
@@ -521,7 +538,7 @@ describe('ExecutionPipeline', () => {
       expect(holey.execute([rule], makeInput(), new TraceBuilder(), NONE, 1).skipped).toEqual([
         {
           rule,
-          proofDetail: expect.any(String),
+          proofDetail: 'OUTPUT_MISMATCH: output o of a@1 cannot be copied',
           reason: 'OUTPUT_MISMATCH',
           detail:
             'output o: the model returned a value that cannot be copied: output o/a/b/1 is not JSON: undefined',
@@ -544,7 +561,7 @@ describe('ExecutionPipeline', () => {
     expect(result.skipped).toEqual([
       {
         rule: a,
-        proofDetail: expect.any(String),
+        proofDetail: 'OUTPUT_MISMATCH: output value must be a number: a@1 declares it boolean/all',
         reason: 'OUTPUT_MISMATCH',
         detail: 'output value must be a number: a@1 declares it boolean/all',
       },
@@ -723,7 +740,8 @@ describe('ExecutionPipeline', () => {
       expect(result.skipped).toEqual([
         {
           rule: a,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: output value must be a number: a@1 declares it decimal/sum',
           reason: 'OUTPUT_MISMATCH',
           detail: 'output value must be a number: a@1 declares it decimal/sum',
         },
