@@ -97,7 +97,7 @@ const describeSpec = (spec: DimensionSpec): string =>
   typeof spec === 'string' ? spec : canonicalize(spec);
 
 /** A window that holds every instant: it only makes spec check the date it is asked about. */
-const ALWAYS_OPEN = { effectiveFrom: new Date(0), effectiveUntil: null };
+export const ALWAYS_OPEN = { effectiveFrom: '0000-01-01', effectiveUntil: null };
 
 /** The exclusion of a rule that spec refuses: its code and message, as spec words them. */
 function invalidRule(rule: Rule, error: SpecError, where = ''): Exclusion {
