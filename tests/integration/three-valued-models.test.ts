@@ -212,8 +212,18 @@ describe('R40 limits and hostile values (MC6)', () => {
     run(engine([model('amount', value, [])]), [makeRule({ id: 'R1', model: 'amount' })]);
 
   it('more than MAX_LISTED_POINTERS pointers is pending OUTPUT_MISMATCH, refused before one is read', async () => {
-    const big = marked({ missing: Array.from({ length: 100_001 }, () => '/a') });
+    let reads = 0;
+    const items = Array.from({ length: 100_001 }, () => '/a');
+    Object.defineProperty(items, 0, {
+      get: () => {
+        reads += 1;
+        return '/a';
+      },
+    });
+    const big = marked({ missing: items });
     const result = await one(() => big);
+    // refused by its length, before one item was read
+    expect(reads).toBe(0);
     expect(result.pendingRules[0]).toMatchObject({
       reason: 'ERROR',
       proofDetail: 'OUTPUT_MISMATCH: model amount of R1@1 returned a malformed undetermined result',

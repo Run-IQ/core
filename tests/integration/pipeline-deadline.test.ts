@@ -122,7 +122,16 @@ describe('R43: slow models and the pipeline deadline', () => {
       evaluate: () => (slow(), true),
       listVariables: () => [],
     };
-    const { error } = await failing({ rule: { condition: { dsl: 'slow', value: {} } } }, [dsl]);
+    let calls = 0;
+    const { error } = await failing(
+      {
+        rule: { condition: { dsl: 'slow', value: {} } },
+        model: { calculate: () => ((calls += 1), 5) },
+      },
+      [dsl],
+    );
     expect(error).toMatchObject({ name: 'PipelineTimeoutError' });
+    // rejected as the DSL came back, before the model ran
+    expect(calls).toBe(0);
   });
 });
