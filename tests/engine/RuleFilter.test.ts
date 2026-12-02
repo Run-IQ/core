@@ -322,11 +322,20 @@ describe('RuleFilter', () => {
   describe('dimensions', () => {
     const at = new Date('2024-06-01');
 
-    it('does not filter by dimensions when meta.dimensions is undefined', async () => {
+    it('leaves a rule pending when the input has no dimensions', async () => {
       const rule = makeRule({ id: 'r1', model: 'm', dimensions: { country: 'TG' } });
       const result = await createFilter().filter([rule], makeInput(), at);
-      expect(result.passed).toEqual([rule]);
+      expect(result.passed).toEqual([]);
       expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
+        {
+          rule,
+          reason: 'UNDETERMINED',
+          detail: 'country: rule TG, input has no country',
+          proofDetail: 'country: rule TG, input /$dimensions/country',
+          missing: ['/$dimensions/country'],
+        },
+      ]);
     });
 
     it('excludes a rule whose dimension value differs', async () => {
@@ -344,7 +353,7 @@ describe('RuleFilter', () => {
       ]);
     });
 
-    it('excludes a rule whose dimension key is absent from the input', async () => {
+    it('leaves a rule pending when a dimension key is absent from the input', async () => {
       const rule = makeRule({
         id: 'r1',
         model: 'm',
@@ -352,12 +361,14 @@ describe('RuleFilter', () => {
       });
       const input = makeInput({ meta: { tenantId: 't', dimensions: { country: 'TG' } } });
       const result = await createFilter().filter([rule], input, at);
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule,
-          proofDetail: expect.any(String),
-          reason: 'DIMENSION_MISMATCH',
+          proofDetail: 'region: rule X, input /$dimensions/region',
+          reason: 'UNDETERMINED',
           detail: 'region: rule X, input has no region',
+          missing: ['/$dimensions/region'],
         },
       ]);
     });

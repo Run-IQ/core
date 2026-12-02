@@ -161,7 +161,7 @@ describe('R5, MC1: every rule is in exactly one state', () => {
       const rules = rulesFor(kinds);
       const result = (await e.evaluate(
         rules,
-        makeInput({ meta: { tenantId: 't', tags: ['x'] } }),
+        makeInput({ meta: { tenantId: 't', effectiveDate: '2025-01-01', tags: ['x'] } }),
       )) as unknown as Result;
       const applied = result.appliedRules.map(label);
       const skipped = result.skippedRules.map((s) => label(s.rule));
@@ -218,5 +218,21 @@ describe('R7: result.value follows outputs.value', () => {
     )) as unknown as Result;
     expect(ok.value).toBe(5);
     expect(ok.value).toBe(ok.outputs['value']?.['value']);
+  });
+});
+
+describe('section 8 ruling 20: absent dimensions are undetermined', () => {
+  it('does not treat a missing input dimension as a mismatch or a match', async () => {
+    const result = await engine().evaluate(
+      [makeRule({ id: 'country', model: 'm', dimensions: { country: 'FR' } })],
+      makeInput({ meta: { tenantId: 't', effectiveDate: '2025-01-01' } }),
+    );
+
+    expect(result.pendingRules[0]).toMatchObject({
+      reason: 'UNDETERMINED',
+      missing: ['/$dimensions/country'],
+    });
+    expect(result.missingFacts).toEqual(['/$dimensions/country']);
+    expect(result.outputs.value).toMatchObject({ status: 'undetermined', pending: ['country'] });
   });
 });

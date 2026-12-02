@@ -57,7 +57,7 @@ result.breakdown; // [{ ruleId: 'shipping-fee', contribution: 10, modelUsed: 'PE
 ## Concepts
 
 - **Rule**: a model name, its params, an optional condition, a priority and a validity period. Each rule carries a SHA-256 `checksum`, computed by `computeRuleChecksum` over the canonical form defined in `@run-iq/spec`. A rule whose checksum does not match its content is refused with a `ValidationError` (or pending, with `onChecksumMismatch: 'skip'`).
-- **Calculation model**: a pure function `(input, rule, params) => number`. Plugins register models.
+- **Calculation model**: a pure function `(input, rule, params)` that returns a JSON output value, a wrapped value/detail object, or `UndeterminedResult`. Plugins register models.
 - **Plugin**: registers models and can hook into `beforeEvaluate` / `afterEvaluate`.
 - **DSL evaluator**: decides whether a rule's `condition` applies to the input.
 - **Snapshot**: an optional record of every evaluation, saved through an adapter you provide. A `requestId` whose snapshot already exists is refused with `DUPLICATE_REQUEST`; until Task 10 core returns no stored decision.
@@ -128,7 +128,7 @@ Every rule of an evaluation ends in exactly one of three lists of the result:
 
 - `appliedRules`: the rule is in force and its computation entered the decision (a fired exception carrier is applied too, with no breakdown item).
 - `skippedRules`: the rule is not in force, for a reason that is a fact about it: `INACTIVE_DATE`, `TAG_MISMATCH`, `DIMENSION_MISMATCH`, `CONDITION_FALSE`, `INHIBITED`, `SHORT_CIRCUITED`, `DOMINATED`, `RULE_CONFLICT`, `PLUGIN`. Each has a `detail` for debugging and a `proofDetail` made of labels, names and codes only, never an input value or a plugin's words.
-- `pendingRules`: the engine cannot tell whether the rule is in force, or cannot compute it. Its `reason` is `UNDETERMINED` (a fact is absent: `missing` lists the pointers), `ERROR` (a fault of the rule or of its plugin, the cause first in `detail`), `PENDING_CARRIER` or `PENDING_DOMINANT` (an exception carrier or a dominance group member above it is pending).
+- `pendingRules`: the engine cannot tell whether the rule is in force, or cannot compute it. Its `reason` is `UNDETERMINED` (a fact is absent: `missing` lists the pointers), `ERROR` (a fault of the rule or of its plugin, the cause first in `detail`), `PENDING_CARRIER`, `PENDING_DOMINANT`, or `AMBIGUOUS_ORDER` (an exception carrier or a dominance group member above it is pending).
 
 An absence or an error never becomes "no". A condition that reads an absent fact is `UNDETERMINED`, not false; a DSL that throws is `ERROR`, not false. The output a pending rule feeds is `undetermined`: it has `status: 'undetermined'`, no `value` key, and `pending` lists the ids of the pending rules that feed it, so `result.value` is `undefined` when the `value` output is undetermined. The causes of `ERROR` (spec's `ERROR_CAUSES`) are `DSL_ERROR`, `TIMEOUT`, `DSL_NOT_FOUND`, `INVALID_PARAMS`, `CHECKSUM_MISMATCH` (in `skip` mode), `INVALID_RULE`, `MODEL_ERROR` and `OUTPUT_MISMATCH`; `NOT_A_COLLECTION` is owned by 9R1, `INVALID_ORDER_VALUE` by 9R2, `TEMPORAL_OVERLAP` by 9S1, `INVALID_GROUP_VALUE` by 9S3, `TZDATA_UNKNOWN` by 9P and `FUEL_EXHAUSTED` by phase 3. A model's own throw fails the whole evaluation. `MODEL_ERROR` is for a model contract breach, such as a refused write, a per-value limit or a validation contract breach.
 
@@ -163,7 +163,7 @@ A DSL answers in two values (`evaluate` returns exactly `true` or `false`; anyth
 - A rule whose reads are not declared (`readsUndeclared`) still has a determined output in this version (9O will cap it).
 - An output with no contribution is absent from `outputs`, except `value` (9O).
 - The guard for pending carriers and dominants is one level deep (9M2 replaces it with the full propagation).
-- Dates in lenient mode use the engine's clock (9P); an absent dimension or an unknown membership is still `DIMENSION_MISMATCH` (9Q).
+- Dates in lenient mode are refused until 9P defines the clock. An absent dimension is pending `UNDETERMINED`; unknown membership remains `DIMENSION_MISMATCH` until 9Q.
 - A synchronous DSL or model is measured, not interrupted: a call that never returns blocks the evaluation until phase 3 `sandbox`.
 
 ## Reading facts by JSON pointer

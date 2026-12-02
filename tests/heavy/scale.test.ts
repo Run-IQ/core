@@ -391,7 +391,7 @@ describe('the worst case: every limit at its default, on the costliest shape, at
 
   it('an input of maxInputLeaves nodes with a hundred rules is refused by maxTraceNodes, quickly', async () => {
     const data: Record<string, unknown> = {};
-    for (let i = 0; i < (DEFAULT_LIMITS.maxInputLeaves - 2) / 2; i += 1) data[`k${i}`] = i;
+    for (let i = 0; i < (DEFAULT_LIMITS.maxInputLeaves - 4) / 2; i += 1) data[`k${i}`] = i;
     const rules = Array.from({ length: 100 }, (_, i) => makeRule({ id: `r${i}`, model: 'm' }));
     const engine = new PPEEngine({
       plugins: [new StubPlugin('p', [new StubModel('m', 1)])],
@@ -410,7 +410,7 @@ describe('the worst case: every limit at its default, on the costliest shape, at
 
   it('every limit is reachable on its own: an input of maxInputLeaves nodes with 20 rules is evaluated in under 10 s', async () => {
     const data: Record<string, unknown> = {};
-    for (let i = 0; i < (DEFAULT_LIMITS.maxInputLeaves - 2) / 2; i += 1) data[`k${i}`] = i;
+    for (let i = 0; i < (DEFAULT_LIMITS.maxInputLeaves - 4) / 2; i += 1) data[`k${i}`] = i;
     const rules = Array.from({ length: 20 }, (_, i) => makeRule({ id: `r${i}`, model: 'm' }));
     // 20 steps of the trace, each recording an input of 500 000 nodes: the product stays under
     // maxTraceNodes, so that the input limit decides before the trace limit does.
@@ -545,7 +545,7 @@ describe('the worst case: every limit at its default, on the costliest shape, at
 
   it('AB3: an input of maxInputLeaves nodes with 20 rules and five annotators is evaluated in under 10 s', async () => {
     const data: Record<string, unknown> = {};
-    for (let i = 0; i < (DEFAULT_LIMITS.maxInputLeaves - 2) / 2; i += 1) data[`k${i}`] = i;
+    for (let i = 0; i < (DEFAULT_LIMITS.maxInputLeaves - 4) / 2; i += 1) data[`k${i}`] = i;
     const rules = Array.from({ length: 20 }, (_, i) => makeRule({ id: `r${i}`, model: 'm' }));
     const annotating = (name: string): PPEPlugin => ({
       name,

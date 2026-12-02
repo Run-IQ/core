@@ -214,7 +214,11 @@ const make = (onSnapshotError, inputSeed) => new PPEEngine({
   plugins: [{ name: 'host', version: '1.0.0', onInit: (c) => c.modelRegistry.register(model) }],
   dsls: [], strict: false, snapshot: adapter, onSnapshotError, inputSeed,
 });
-const input = { requestId: 'r1', data: {}, meta: { tenantId: 't' } };
+const input = {
+  requestId: 'r1',
+  data: {},
+  meta: { tenantId: 't', effectiveDate: '2025-01-01' },
+};
 const thenable = () => ({ then: (_ok, no) => no(new Error('thenable down')) });
 const resolvingToRejected = () => ({ then: (ok) => ok(Promise.reject(new Error('inner down'))) });
 for (const engine of [

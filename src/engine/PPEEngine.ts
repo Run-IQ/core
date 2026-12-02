@@ -611,7 +611,12 @@ export class PPEEngine {
 
     // Step 5: Rule filtering (on potentially mutated rules)
     signal.throwIfAborted();
-    const now = currentDate ?? new Date();
+    if (currentDate === undefined) {
+      throw new ValidationError('NOT_YET_SUPPORTED', [
+        'an evaluation date is required until 9P defines the lenient-mode clock',
+      ]);
+    }
+    const now = currentDate;
     const filterResult = await ruleFilter.filter(currentRules, currentInput, now, currentMeta);
     allSkipped.push(...filterResult.skipped);
     allPending.push(...filterResult.pending);

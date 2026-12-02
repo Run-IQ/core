@@ -158,7 +158,11 @@ const ruleOf = (ns: Ns): Record<string, unknown> => ({
   ...row,
   checksum: (ns['computeRuleChecksum'] as Fn)(row),
 });
-const input = () => ({ requestId: 'req', data: { a: 1 }, meta: { tenantId: 't' } });
+const input = () => ({
+  requestId: 'req',
+  data: { a: 1 },
+  meta: { tenantId: 't', effectiveDate: '2025-01-01' },
+});
 const model = {
   name: 'm',
   version: '1.0.0',

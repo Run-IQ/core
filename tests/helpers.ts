@@ -33,7 +33,7 @@ export function makeInput(overrides?: Partial<EvaluationInput>): EvaluationInput
   return {
     requestId: 'test-request-001',
     data: { amount: 1000000 },
-    meta: { tenantId: 'tenant-1' },
+    meta: { tenantId: 'tenant-1', effectiveDate: '2025-01-01' },
     ...overrides,
   };
 }

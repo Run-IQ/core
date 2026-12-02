@@ -28,8 +28,8 @@ export interface EvaluationInput {
      * (`{ country: ['FR', 'US'] }`, written sorted without duplicates, one value as a string by
      * `normalizeMeta`). When present, a rule applies only if each of its dimensions matches
      * (`matchDimension` of `@run-iq/spec`: a value, or `{ anyOf, ... }`); `DIMENSION_MISMATCH`
-     * otherwise, and a dimension the input lacks is a mismatch. Absent means no dimension
-     * filtering. Read as `/$dimensions/<name>`.
+     * otherwise. A dimension the input lacks leaves the rule pending `UNDETERMINED`, with the
+     * missing pointer. Read as `/$dimensions/<name>`.
      */
     readonly dimensions?: Readonly<Record<string, string | readonly string[]>> | undefined;
   };

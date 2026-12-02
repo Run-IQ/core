@@ -208,7 +208,7 @@ describe('V2: undefined is not a JSON value', () => {
     expect((error as ValidationError).reasons).toEqual(['/meta/dates/a is not JSON: undefined']);
   });
 
-  it('Vt: no dimensions at all still applies a rule that declares some', async () => {
+  it('Vt: no dimensions leaves a rule that declares some undetermined', async () => {
     const rule = makeRule({
       id: 'dim',
       model: 'flat',
@@ -216,8 +216,15 @@ describe('V2: undefined is not a JSON value', () => {
       dimensions: { region: 'TG' },
     });
     const result = await build([]).engine.evaluate([rule], makeInput());
-    expect(result.value).toBe(7);
+    expect(result.value).toBeUndefined();
     expect(result.skippedRules).toHaveLength(0);
+    expect(result.pendingRules).toEqual([
+      expect.objectContaining({
+        rule: expect.objectContaining({ id: 'dim' }),
+        reason: 'UNDETERMINED',
+        missing: ['/$dimensions/region'],
+      }),
+    ]);
   });
 
   it('Vu: an undefined member of a rule excludes that rule, with the pointer', async () => {
@@ -341,15 +348,15 @@ describe('V3: text is bounded and weighed', () => {
 
 describe('V4: the trace is bounded by the input times its steps', () => {
   it('Tn: nodes of the input times applied steps past maxTraceNodes is refused, by name', async () => {
-    // data { a: 1, b: 2 } and the tenant: 4 + 2 = 6 nodes; 5 steps: 30.
+    // The default effective date adds two nodes to the input: 8 nodes; 5 steps: 40.
     const rules = Array.from({ length: 5 }, (_, index) =>
       makeRule({ id: `r${index}`, model: 'flat', params: { rate: 1 } }),
     );
     const input = makeInput({ data: { a: 1, b: 2 } });
-    const refused = await failure(build([], { limits: { maxTraceNodes: 29 } }), rules, input);
+    const refused = await failure(build([], { limits: { maxTraceNodes: 39 } }), rules, input);
     expect(refused).toBeInstanceOf(EngineLimitError);
-    expect(refused).toMatchObject({ limit: 'maxTraceNodes', max: 29, actual: 30 });
-    const ok = build([], { limits: { maxTraceNodes: 30 } });
+    expect(refused).toMatchObject({ limit: 'maxTraceNodes', max: 39, actual: 40 });
+    const ok = build([], { limits: { maxTraceNodes: 40 } });
     await expect(ok.engine.evaluate(rules, input)).resolves.toBeDefined();
   });
 

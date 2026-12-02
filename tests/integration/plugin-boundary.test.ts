@@ -218,7 +218,9 @@ describe('R3: $dimensions cannot be rewritten by a DSL', () => {
         makeRule({ id: 'a', model: 'm', priority: 300, condition: { dsl: 'writer', value: null } }),
         makeRule({ id: 'b', model: 'm', priority: 100, dimensions: { region: 'TG' } }),
       ],
-      makeInput({ meta: { tenantId: 't', dimensions: { region: ['TG', 'BJ'] } } }),
+      makeInput({
+        meta: { tenantId: 't', effectiveDate: '2025-01-01', dimensions: { region: ['TG', 'BJ'] } },
+      }),
     );
     expect(result.appliedRules.map((r) => r.id)).toEqual(['b']);
     expect(result.skippedRules).toEqual([]);
@@ -637,6 +639,10 @@ describe('R13 and R16: what a hook is handed is a view', () => {
     Object.defineProperty(meta, 'tenantId', {
       enumerable: true,
       get: () => (++reads === 1 ? 'first' : 'later'),
+    });
+    Object.defineProperty(meta, 'effectiveDate', {
+      enumerable: true,
+      value: '2025-01-01',
     });
     const built = build([noop]);
     const error = await built.engine

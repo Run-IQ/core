@@ -27,14 +27,19 @@ const run = async (
   input = makeInput(),
   config: Partial<ConstructorParameters<typeof PPEEngine>[0]> = {},
   plugins: PPEPlugin[] = [],
-) =>
-  new PPEEngine({
+) => {
+  const datedInput =
+    input.meta.effectiveDate !== undefined || input.meta.dates?.effective !== undefined
+      ? input
+      : { ...input, meta: { ...input.meta, effectiveDate: '2025-01-01' } };
+  return new PPEEngine({
     plugins: [host, ...plugins],
     dsls: [dslFalse],
     strict: false,
     snapshot: new InMemorySnapshotAdapter(),
     ...config,
-  }).evaluate(rules, input);
+  }).evaluate(rules, datedInput);
+};
 
 const only = (result: Awaited<ReturnType<typeof run>>, id: string) => {
   const skip = result.skippedRules.find((s) => s.rule.id === id);
@@ -96,12 +101,17 @@ describe('R44: the proofDetail of each skip row', () => {
     expect(only(result, 'dim').proofDetail).toBe('country: rule TG, input /$dimensions/country');
   });
 
-  it('DIMENSION_MISMATCH for an absent dimension names the same pointer', async () => {
+  it('an absent dimension is pending and names the same pointer', async () => {
     const result = await run(
       [makeRule({ id: 'dim', model: 'm', dimensions: { country: 'TG' } })],
       makeInput({ meta: { tenantId: 't', dimensions: { sector: 'x' } } }),
     );
-    expect(only(result, 'dim').proofDetail).toBe('country: rule TG, input /$dimensions/country');
+    const pending = result.pendingRules.find((entry) => entry.rule.id === 'dim');
+    expect(pending).toMatchObject({
+      reason: 'UNDETERMINED',
+      proofDetail: 'country: rule TG, input /$dimensions/country',
+      missing: ['/$dimensions/country'],
+    });
   });
 
   it('CONDITION_FALSE', async () => {

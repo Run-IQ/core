@@ -53,8 +53,9 @@ strings and write-trapping views, never a `Date` object.
 
 - G-1 bench figure (D-26), measured by `bench/g1.mjs` (`npm run build`, then `node bench/g1.mjs`): 100 000 transactions, one `evaluate` each, against 20 rules, with the default limits (this shape reaches none of them) and every guard of the boundary on. **114.8 s in total, 1.148 ms per transaction, 871 transactions per second, peak memory 127 MiB** (2 000 000 rule evaluations), on a shared cloud virtual machine (Intel Xeon @ 2.10 GHz, 4 cores, 16 GiB, linux x64) with Node v20.19.0. The audit's own run on another machine gave 0.688 ms per transaction and a 135 MB peak. This measures 100 000 separate evaluations; the single-evaluation form over a collection (the plan's G-1) is measured again in Task 9R1, when collections exist. One run, one machine: the figure is a measurement, not a guarantee.
 - D-39: a rule whose reads are unknown (a DSL or model without `listVariables`, or a failing one) is
-  reported with `declared: false` and a diagnostic. It is still evaluated in 9L; the `provisional`
-  status is 9M1's. `FiscalPlugin.beforeEvaluate` meta-rules depend on it.
+  reported with `declared: false` and a diagnostic. It is still evaluated in 9M1 and its output
+  remains determined. 9O adds the provisional cap. `FiscalPlugin.beforeEvaluate` meta-rules depend
+  on it.
 - The seven inert limits (`maxInstances`, `maxCollectionLength`, `maxStrata`, `maxSegments`,
   `maxRecursionDepth`, `maxReferentialNodes`, `maxGroupDepth`) are enforced by their own tasks.
 
@@ -96,5 +97,4 @@ The stages after the condition now follow the same rule: a fault of one rule mak
 
 - The interim guard (R32) is one level: a pending carrier makes the rules it would have changed pending, and a pending dominant (known before execution, or ended pending in execution) makes the rule below it pending, but nothing goes further. 9M2 replaces it wholesale.
 - A rule whose reads are not declared (`readsUndeclared`) is still `determined` in 9M1; 9O caps it.
-- After a substitution the model is asked what it reads again with the final params (R41, ruling 19); the condition's reads are not asked again.
 - `number` sums are spec's own `sumNumbers` (R42): one implementation with its verifier.

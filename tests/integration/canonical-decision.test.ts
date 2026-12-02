@@ -183,12 +183,12 @@ describe('one canonical input, one decision', () => {
     const left = await summary({
       requestId: 'z-a',
       data: { n: 0 },
-      meta: { tenantId: 't' },
+      meta: { tenantId: 't', effectiveDate: '2025-01-01', dimensions: { region: 'TG' } },
     });
     const right = await summary({
       requestId: 'z-b',
       data: { n: -0 },
-      meta: { tenantId: 't' },
+      meta: { tenantId: 't', effectiveDate: '2025-01-01', dimensions: { region: 'TG' } },
     });
     expect(right).toEqual(left);
     expect((left as { value: number }).value).toBeLessThan(1000);
@@ -200,7 +200,12 @@ describe('one canonical input, one decision', () => {
       const base: EvaluationInput = {
         requestId: `p-${index}`,
         data: { n: Math.floor(next() * 10) },
-        meta: { tenantId: 't', tags: ['a'], dimensions: { region: 'TG' } },
+        meta: {
+          tenantId: 't',
+          effectiveDate: '2025-01-01',
+          tags: ['a'],
+          dimensions: { region: 'TG' },
+        },
       };
       await expect(summary(base)).resolves.toBeDefined(); // the clean input is decided
       const where = index % 9;

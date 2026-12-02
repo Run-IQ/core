@@ -98,13 +98,13 @@ describe('the bounds of an evaluation (EngineLimits)', () => {
   });
 
   it('holds the input to maxInputLeaves', async () => {
-    // The nodes of data (3 keys and 3 scalars) and meta.tenantId (a key and a scalar): 8.
-    const engine = engineWith(spyingPlugin(), { limits: { maxInputLeaves: 8 } });
+    // The nodes of data (3 keys and 3 scalars) and meta.tenantId and effectiveDate: 10.
+    const engine = engineWith(spyingPlugin(), { limits: { maxInputLeaves: 10 } });
     await engine.evaluate(rules(1), makeInput({ data: { a: 1, b: 2, c: 3 } }));
     const error = await failureOf(() =>
       engine.evaluate(rules(1), makeInput({ data: { a: 1, b: 2, c: 3, d: 4 }, requestId: 'r2' })),
     );
-    expect(error).toMatchObject({ limit: 'maxInputLeaves', max: 8, actual: 9 });
+    expect(error).toMatchObject({ limit: 'maxInputLeaves', max: 10, actual: 11 });
   });
 
   describe('at construction', () => {

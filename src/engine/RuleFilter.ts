@@ -279,20 +279,23 @@ export class RuleFilter {
       }
     }
 
-    // 3. Dimension filter (only when the input declares dimensions), by spec's matchDimension
+    // 3. Dimension filter, by spec's matchDimension
     const inputDimensions = scope.meta.dimensions;
     // The gate is the canonical meta, the one that is recorded: an input decides by it alone.
-    if (Object.keys(inputDimensions).length > 0 && rule.dimensions !== undefined) {
+    if (rule.dimensions !== undefined) {
       // The civil date of the evaluation, in UTC: 9P refines it (the rule's reference date).
       const on = now.toISOString().slice(0, 10);
       for (const [key, spec] of Object.entries(rule.dimensions)) {
         const actual = Object.hasOwn(inputDimensions, key) ? inputDimensions[key] : undefined;
         const rulePart = `${key}: rule ${describeSpec(spec)}`;
         if (actual === undefined) {
+          const pointer = `/$dimensions/${key}`;
           return {
-            reason: 'DIMENSION_MISMATCH',
+            kind: 'pending',
+            reason: 'UNDETERMINED',
             detail: `${rulePart}, input has no ${key}`,
-            proofDetail: `${rulePart}, input /$dimensions/${key}`,
+            proofDetail: `${rulePart}, input ${pointer}`,
+            missing: [pointer],
           };
         }
         let match: ReturnType<typeof matchDimension>;

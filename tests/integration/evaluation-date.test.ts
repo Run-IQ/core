@@ -120,6 +120,18 @@ describe('the evaluation date is an input, a rule bound is a rule', () => {
       ]);
     });
 
+    it('refuses a missing date in lenient mode until 9P owns the clock', async () => {
+      const error = await evaluateAt({}).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(error).toBeInstanceOf(ValidationError);
+      expect(error).toMatchObject({
+        message: 'NOT_YET_SUPPORTED',
+        reasons: ['an evaluation date is required until 9P defines the lenient-mode clock'],
+      });
+    });
+
     it('is required in strict mode, in either form', async () => {
       const missing = await evaluateAt({}, true).then(
         () => undefined,

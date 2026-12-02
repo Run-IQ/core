@@ -118,7 +118,10 @@ describe('R47: the proofDetail of every skip counts toward the record precheck',
       strict: false,
       limits: { maxRecordLength },
     })
-      .evaluate(tagged, makeInput({ meta: { tenantId: 't', tags: ['y'] } }))
+      .evaluate(
+        tagged,
+        makeInput({ meta: { tenantId: 't', effectiveDate: '2025-01-01', tags: ['y'] } }),
+      )
       .then(
         () => undefined,
         (error: unknown) => error,
@@ -136,7 +139,10 @@ describe('R47: the proofDetail of every skip counts toward the record precheck',
       ],
       dsls: [],
       strict: false,
-    }).evaluate(tagged, makeInput({ meta: { tenantId: 't', tags: ['y'] } }));
+    }).evaluate(
+      tagged,
+      makeInput({ meta: { tenantId: 't', effectiveDate: '2025-01-01', tags: ['y'] } }),
+    );
 
   it('is refused by the precheck, before the record is serialized', async () => {
     const spy = vi.spyOn(SnapshotSerializer, 'serialize');

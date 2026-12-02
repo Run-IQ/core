@@ -229,7 +229,10 @@ function fixture(modes: Partial<Record<Callback, Mode>> = {}): {
         const kept = current.map((rule) => plain(rule));
         return hostile(
           {
-            input: plain({ ...input, meta: { tenantId: input.meta.tenantId } }),
+            input: plain({
+              ...input,
+              meta: { tenantId: input.meta.tenantId, effectiveDate: input.meta.effectiveDate },
+            }),
             rules: kept,
             skipped: [],
             state: { seen: current.length },

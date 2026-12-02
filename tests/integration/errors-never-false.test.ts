@@ -88,10 +88,15 @@ const stub = (): CalculationModel => declaring(new StubModel('m', 5)) as Calcula
 const inputOf = (secret: boolean) =>
   secret
     ? makeInput({
+        meta: {
+          tenantId: SECRET,
+          effectiveDate: new Date('2025-01-01T00:00:00.000Z'),
+          tags: [SECRET],
+          dimensions: { [SECRET]: SECRET },
+        },
         data: { [SECRET]: SECRET, amount: SECRET, list: [SECRET], nested: { [SECRET]: SECRET } },
-        meta: { tenantId: SECRET, tags: [SECRET], dimensions: { country: SECRET } },
       })
-    : makeInput();
+    : makeInput({ meta: { tenantId: 'tenant-1', effectiveDate: '2025-01-01' } });
 
 interface Case {
   readonly cause: string;
@@ -302,6 +307,7 @@ describe('MC5: no input value in a proof text', () => {
   it('the whole matrix, run on inputs that hold the distinctive value everywhere', async () => {
     const texts: string[] = [];
     let rawDetail = '';
+    const inputMarkers = [SECRET, 'test-request-001', '2025-01-01T00:00:00.000Z'];
     for (const c of CASES) {
       vi.useRealTimers();
       const result = (await c.run(true)) as Out;
@@ -319,8 +325,7 @@ describe('MC5: no input value in a proof text', () => {
     expect(texts.length).toBeGreaterThanOrEqual(CASES.length);
     const all = JSON.stringify(texts);
     expect(rawDetail).toContain(SECRET);
-    expect(all).not.toContain(SECRET);
-    expect(all).not.toContain('Zx9');
+    for (const marker of inputMarkers) expect(all).not.toContain(marker);
   });
 });
 

@@ -528,11 +528,11 @@ describe('X7: the trace bound and the input bound', () => {
       makeRule({ id: 'a', model: 'flat', params: { rate: 1 } }),
       makeRule({ id: 'b', model: 'flat', params: { rate: 2 } }),
     ];
-    // Before the hook: 2 + 2 = 4 nodes, times 2 steps = 8. After: 16 + 2 = 18, times 2 = 36.
+    // The default effective date adds two nodes: after the hook, 20 nodes times 2 steps = 40.
     const engine = build([grow], { limits: { maxTraceNodes: 20 } });
     const error = await failure(engine, rules, makeInput({ data: { a: 1 } }));
     expect(error).toBeInstanceOf(EngineLimitError);
-    expect(error).toMatchObject({ limit: 'maxTraceNodes', max: 20, actual: 36 });
+    expect(error).toMatchObject({ limit: 'maxTraceNodes', max: 20, actual: 40 });
   });
 });
 

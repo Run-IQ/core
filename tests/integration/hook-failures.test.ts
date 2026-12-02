@@ -220,12 +220,12 @@ describe('beforeEvaluate that fails makes the evaluation fail', () => {
             rules: given,
           }),
         },
-        { limits: { maxInputLeaves: 4 } },
+        { limits: { maxInputLeaves: 8 } },
       );
       await expectHookFailure(s, 'beforeEvaluate', (cause) => {
         expect(cause).toMatchObject({ name: 'EngineLimitError' });
         expect(cause).toMatchObject({
-          message: expect.stringContaining('engine limit maxInputLeaves exceeded: 5 > 4'),
+          message: expect.stringContaining('engine limit maxInputLeaves exceeded: 9 > 8'),
         });
       });
     });

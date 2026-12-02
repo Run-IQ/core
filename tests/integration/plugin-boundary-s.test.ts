@@ -673,7 +673,13 @@ describe('S11: the views refuse writes', () => {
     ]);
     await built.engine.evaluate(
       [tax()],
-      makeInput({ meta: { tenantId: 't', dates: { facture: new Date('2025-01-01T00:00:00Z') } } }),
+      makeInput({
+        meta: {
+          tenantId: 't',
+          effectiveDate: '2025-01-01',
+          dates: { facture: new Date('2025-01-01T00:00:00Z') },
+        },
+      }),
     );
     expect(seen).toEqual({
       dates: true,
