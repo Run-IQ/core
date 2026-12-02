@@ -234,8 +234,12 @@ export class InputCopier {
                 prototype === null || isPlainPrototype(prototype)
                   ? 'a Date with a plain prototype'
                   : 'a Date with a foreign prototype';
-              this.reasons.push(`${at()} is not JSON: ${reason}`);
-              put(parent, key, new NotPlain(reason));
+              if (this.ruleMode) {
+                this.markNotPlain(value, reason, put, parent, key, at);
+              } else {
+                this.reasons.push(`${at()} is not JSON: ${reason}`);
+                put(parent, key, new NotPlain(reason));
+              }
             } else {
               // justification: isDateObject passed, so the captured Date slot is valid.
               const time = timeOf(value);
