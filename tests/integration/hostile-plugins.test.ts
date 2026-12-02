@@ -478,7 +478,7 @@ describe('hook timer on abort', () => {
   });
 
   it('clears the in-flight hook timer when the pipeline times out', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     const hang = pluginWith('hang', {
       beforeEvaluate: () => new Promise<BeforeEvaluateResult>(() => undefined),
     });

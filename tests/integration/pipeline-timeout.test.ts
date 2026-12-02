@@ -92,7 +92,7 @@ describe('Pipeline timeout timer', () => {
   });
 
   it('leaves no timer pending after a failed evaluation', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     const invalid = makeInput({ requestId: '' });
     await expect(engine().evaluate([], invalid)).rejects.toThrow(ValidationError);
     expect(vi.getTimerCount()).toBe(0);
