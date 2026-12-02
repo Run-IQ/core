@@ -374,7 +374,7 @@ describe('OutputCombiner', () => {
       expect(risk.pending).toEqual([
         {
           rule: medium,
-          proofDetail: 'OUTPUT_MISMATCH: model m of m@1 returned a value that is not a enum',
+          proofDetail: 'OUTPUT_MISMATCH: model m of m@1 returned a value that is not an enum',
           reason: 'ERROR',
           missing: [],
           detail:

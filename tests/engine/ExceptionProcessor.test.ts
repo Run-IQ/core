@@ -86,13 +86,13 @@ const permutations = <T>(items: readonly T[]): T[][] =>
 const key = (rule: Rule): string => `${rule.id}@${rule.version}`;
 
 /**
- * Every input rule is passed on, or skipped, exactly once; or it is an EXCEPTION_MODEL carrier
+ * Every input rule is passed on, skipped or pending, exactly once; or it is an EXCEPTION_MODEL carrier
  * with at least one applied record. No rule both is INHIBITED and has an applied record.
  */
 function expectInvariants(input: readonly Rule[], result: ExceptionResult): void {
   expect(result.rules.filter((rule) => rule.model === EXCEPTION_MODEL)).toEqual([]);
   const passed = result.rules.map(key);
-  const skipped = result.skipped.map((s) => key(s.rule));
+  const skipped = [...result.skipped, ...result.pending].map((s) => key(s.rule));
   const recorded = result.applied.map((a) => `${a.ruleId}@${a.version}`);
   for (const rule of input) {
     const k = key(rule);

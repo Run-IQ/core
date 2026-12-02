@@ -220,7 +220,7 @@ export const OutputCombiner = {
             reason: 'ERROR',
             detail: `OUTPUT_MISMATCH: output ${name}: ${describeMismatch(contribution.value, declaration, true)}`,
             // The model, the rule and the type; never the value.
-            proofDetail: `OUTPUT_MISMATCH: model ${rule.model} of ${ruleLabel(rule)} returned a value that is not a ${declaration.type}`,
+            proofDetail: `OUTPUT_MISMATCH: model ${rule.model} of ${ruleLabel(rule)} returned a value that is not ${/^[aeiou]/.test(declaration.type) ? 'an' : 'a'} ${declaration.type}`,
             missing: [],
           }),
         );

@@ -306,7 +306,11 @@ describe('R36, R37, R38: values that do not match', () => {
     expect(result.pendingRules[0]?.detail).toBe(
       'OUTPUT_MISMATCH: output value must be a number: R1@1 declares it string/highestPriority',
     );
-    expect(result.outputs['value']).toMatchObject({ status: 'undetermined' });
+    expect(result.outputs['value']).toMatchObject({
+      type: 'number',
+      combine: 'sum',
+      status: 'undetermined',
+    });
     expect(calls).toBe(0);
   });
 });

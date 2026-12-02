@@ -238,7 +238,7 @@ describe('ExecutionPipeline', () => {
       expect(result.pending).toEqual([
         {
           rule: b,
-          proofDetail: 'OUTPUT_MISMATCH: model risk of b@1 returned a value that is not a enum',
+          proofDetail: 'OUTPUT_MISMATCH: model risk of b@1 returned a value that is not an enum',
           reason: 'ERROR',
           detail:
             'OUTPUT_MISMATCH: output risk: value "unknown" does not match type enum (low, high)',
