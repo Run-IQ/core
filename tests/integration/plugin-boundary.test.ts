@@ -724,6 +724,18 @@ describe('R16: Dates at the rule copier boundary', () => {
     ]);
   });
 
+  it('refuses a Date with a plain prototype with its pointer', () => {
+    const date = Object.setPrototypeOf(new Date(0), Object.prototype) as object;
+    const copier = new InputCopier(resolveLimits(), 'maxInputLeaves', false, true);
+
+    copier.copy({ nested: date }, '/data');
+
+    expect(copier.reasons).toEqual([]);
+    expect(copier.refusals).toEqual([
+      '/data/nested is not a plain object: a Date with a plain prototype',
+    ]);
+  });
+
   it('copies a genuine Date without retaining the caller object', () => {
     const date = new Date(0);
     const copier = new InputCopier(resolveLimits(), 'maxInputLeaves', false, true);
