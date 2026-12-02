@@ -44,11 +44,32 @@ describe('plain: core and spec agree', () => {
     expect(isPlainPrototype(Object.getPrototypeOf(lookalike))).toBe(false);
   });
 
-  it('a Date is a Date of any realm, by its brand', () => {
+  it('a Date needs both its internal slot and this realm Date.prototype', () => {
     expect(isDateObject(new Date(0))).toBe(true);
-    expect(isDateObject(vm.runInNewContext('new Date(0)') as object)).toBe(true);
+    expect(isDateObject(vm.runInNewContext('new Date(0)') as object)).toBe(false);
     expect(isDateObject(Object.create(Date.prototype) as object)).toBe(false);
     expect(isDateObject(new Proxy(new Date(0), {}))).toBe(false);
+
+    const plainPrototypeDate = Object.setPrototypeOf(new Date(0), Object.prototype) as object;
+    expect(isDateObject(plainPrototypeDate)).toBe(false);
+    expect(
+      validateProofInput({
+        data: { x: plainPrototypeDate },
+        meta: { tenantId: 't' },
+      } as unknown as ProofInput)
+        .map((issue) => issue.message)
+        .join('\n'),
+    ).toContain('a Date with a plain prototype');
+  });
+
+  it('does not walk a Date slot through a hostile prototype chain', () => {
+    const hostile = new Proxy(Object.create(null), {
+      getPrototypeOf: () => {
+        throw new Error('prototype chain was walked');
+      },
+    });
+    const date = Object.setPrototypeOf(new Date(0), hostile) as object;
+    expect(isDateObject(date)).toBe(false);
   });
 
   it('the marker for what is not plain is a class spec refuses', () => {
