@@ -58,15 +58,6 @@ type Out = {
 };
 const run = async (e: PPEEngine, rules: ReturnType<typeof makeRule>[]): Promise<Out> =>
   (await e.evaluate(rules, makeInput())) as unknown as Out;
-const C = (extra = {}): ReturnType<typeof makeRule> =>
-  makeRule({
-    id: 'C',
-    model: EXCEPTION_MODEL,
-    priority: 2000,
-    exceptions: [{ kind: 'inhibit', targets: { ids: ['T'] } }],
-    ...extra,
-  });
-
 describe('R18, R30: refused params are an after-condition cause', () => {
   it('a rule whose params are refused is pending INVALID_PARAMS when its condition holds, without calculate', async () => {
     let calls = 0;

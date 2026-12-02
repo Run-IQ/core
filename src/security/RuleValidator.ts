@@ -5,7 +5,6 @@ import { askValidateParams, defaultCrossing } from '../engine/pluginBoundary.js'
 import type { Crossing } from '../engine/pluginBoundary.js';
 import { EXCEPTION_MODEL, verifyRuleChecksum } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
-import type { SkippedRule } from '../types/result.js';
 import { pendingRule } from '../engine/ruleOutcome.js';
 import type { PendingRule } from '../engine/ruleOutcome.js';
 import type { ModelRegistry } from '../registry/ModelRegistry.js';
