@@ -325,11 +325,6 @@ const DECLARED: Declarations = {
   ),
   ...errorClass('CallbackError', [at('CallbackError', 0), cause], ['cb', new Error('x')]),
   ...errorClass(
-    'ChecksumMismatchError',
-    [at('ChecksumMismatchError', 0), at('ChecksumMismatchError', 1)],
-    ['r@1', undefined],
-  ),
-  ...errorClass(
     'DecimalPrecisionError',
     [at('DecimalPrecisionError', 0), at('DecimalPrecisionError', 1)],
     ['o', 1],

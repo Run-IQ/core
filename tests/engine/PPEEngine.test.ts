@@ -173,7 +173,9 @@ describe('PPEEngine', () => {
     const rules = [exception, makeRule({ id: 'A', model: 'm' }), makeRule({ id: 'B', model: 'm' })];
     const result = await engine.evaluate(rules, makeInput());
     expect(result.value).toBe(100);
-    expect(result.appliedRules.map((r) => r.id)).toEqual(['A']);
+    // the fired carrier is applied, with no breakdown item and no trace step (R5)
+    expect(result.appliedRules.map((r) => r.id)).toEqual(['X', 'A']);
+    expect(result.breakdown.map((b) => b.ruleId)).toEqual(['A']);
     expect(result.skippedRules.map((s) => [s.rule.id, s.reason, s.detail])).toEqual([
       ['B', 'INHIBITED', 'inhibited by X@1'],
     ]);
@@ -364,7 +366,7 @@ describe('PPEEngine', () => {
         pending: [],
       });
       expect(result.value).toBe(10);
-      expect(result.appliedRules.map((r) => r.id)).toEqual(['v']);
+      expect(result.appliedRules.map((r) => r.id)).toEqual(['X', 'v']);
       expect(result.skippedRules.map((s) => [s.rule.id, s.reason, s.detail])).toEqual([
         ['lo', 'SHORT_CIRCUITED', 'output risk short-circuited by X@1'],
       ]);
@@ -659,7 +661,7 @@ describe('PPEEngine', () => {
           },
         },
         outputNames: ['obligations', 'value'],
-        applied: ['d1', 'o', 'v'],
+        applied: ['X', 'd1', 'o', 'v'],
         skipped: [
           ['d2', 'DOMINATED', 'dominated by d1@1 (priority 500) in group g'],
           ['i', 'INHIBITED', 'inhibited by X@1'],

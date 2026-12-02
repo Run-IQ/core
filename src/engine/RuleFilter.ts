@@ -6,9 +6,11 @@ import type { Rule } from '../types/rule.js';
 import type { EvaluationInput } from '../types/input.js';
 import type { Diagnostic } from '../types/diagnostic.js';
 import type { SkippedRule } from '../types/result.js';
+import { pendingRule } from './ruleOutcome.js';
 import type { PendingRule } from './ruleOutcome.js';
 import type { ModelRegistry } from '../registry/ModelRegistry.js';
 import type { DSLRegistry } from '../registry/DSLRegistry.js';
+import { returnedPromise } from '../security/PluginSandbox.js';
 import type { PluginSandbox } from '../security/PluginSandbox.js';
 import {
   SpecError,
@@ -36,8 +38,8 @@ export interface FilterResult {
   readonly skipped: readonly SkippedRule[];
   /** The rules whose condition or reads could not be decided: pending, never excluded (I1). */
   readonly pending: readonly PendingRule[];
-  /** The `id@version` of every rule that reached the condition stage with reads it did not declare. */
-  readonly readsUndeclared: readonly string[];
+  /** Every rule that reached the condition stage with reads it did not declare. */
+  readonly readsUndeclared: readonly Rule[];
   /**
    * The pointers of the evaluation context (`/revenue/total`, `/$dates/effective`) read by the
    * evaluated conditions but absent from it, unique, sorted by `comparePointers`.
@@ -51,7 +53,7 @@ type Exclusion = Pick<SkippedRule, 'reason' | 'proofDetail'> & { readonly detail
 
 /** A rule that is neither in force nor out of it: its reason, the facts it lacks, its texts. */
 interface Undecided {
-  readonly pending: true;
+  readonly kind: 'pending';
   readonly reason: 'ERROR' | 'UNDETERMINED';
   readonly detail: string;
   readonly proofDetail: string;
@@ -60,7 +62,7 @@ interface Undecided {
 
 /** A rule that cannot be evaluated: pending `ERROR` with the cause first in both texts. */
 const faulted = (cause: string, detail: string, proofDetail: string): Undecided => ({
-  pending: true,
+  kind: 'pending',
   reason: 'ERROR',
   detail: `${cause}: ${detail}`,
   proofDetail: `${cause}: ${proofDetail}`,
@@ -68,7 +70,8 @@ const faulted = (cause: string, detail: string, proofDetail: string): Undecided 
 });
 
 type Outcome = Exclusion | Undecided;
-const isUndecided = (outcome: Outcome): outcome is Undecided => 'pending' in outcome;
+const isUndecided = (outcome: Outcome): outcome is Undecided =>
+  Object.hasOwn(outcome, 'kind') && (outcome as Undecided).kind === 'pending';
 
 /** Where a rule is filtered: the canonical meta, and the context its conditions are given. */
 interface Scope {
@@ -183,7 +186,7 @@ export class RuleFilter {
     const passed: Rule[] = [];
     const skipped: SkippedRule[] = [];
     const pending: PendingRule[] = [];
-    const readsUndeclared: string[] = [];
+    const readsUndeclared: Rule[] = [];
     const missing = new Set<string>();
     const diagnostics: Diagnostic[] = [];
 
@@ -192,13 +195,15 @@ export class RuleFilter {
       if (outcome === null) {
         passed.push(rule);
       } else if (isUndecided(outcome)) {
-        pending.push({
-          rule,
-          reason: outcome.reason,
-          detail: outcome.detail,
-          proofDetail: outcome.proofDetail,
-          missing: outcome.missing as PendingRule['missing'],
-        });
+        pending.push(
+          pendingRule({
+            rule,
+            reason: outcome.reason,
+            detail: outcome.detail,
+            proofDetail: outcome.proofDetail,
+            missing: outcome.missing as PendingRule['missing'],
+          }),
+        );
       } else {
         skipped.push({
           rule,
@@ -225,7 +230,7 @@ export class RuleFilter {
     now: Date,
     missing: Set<string>,
     diagnostics: Diagnostic[],
-    readsUndeclared: string[],
+    readsUndeclared: Rule[],
   ): Promise<Outcome | null> {
     // 1. Date filter: half-open window [effectiveFrom, effectiveUntil)
     let active: boolean;
@@ -340,8 +345,10 @@ export class RuleFilter {
         return faulted('INVALID_RULE', text, text);
       }
     }
-    if (!reads.declared) readsUndeclared.push(label);
-    const absent = reads.pointers.filter((pointer) => isMissing(scope.context, pointer));
+    if (!reads.declared) readsUndeclared.push(rule);
+    const absent = [
+      ...new Set(reads.pointers.filter((pointer) => isMissing(scope.context, pointer))),
+    ].sort(comparePointers);
     for (const pointer of absent) missing.add(pointer);
 
     if (rule.condition === undefined || evaluator === undefined) return null;
@@ -351,7 +358,7 @@ export class RuleFilter {
     if (!threeValued && reads.declared && absent.length > 0) {
       const text = `condition reads ${absent.join(', ')}, absent`;
       return {
-        pending: true,
+        kind: 'pending',
         reason: 'UNDETERMINED',
         detail: text,
         proofDetail: text,
@@ -375,7 +382,7 @@ export class RuleFilter {
         : undefined;
       const detail = clipFault(views.wrote ?? text ?? describeThrown(error));
       this.crossing.budget.addText(detail);
-      const promised = (text ?? '').includes('returned a promise');
+      const promised = returnedPromise(error);
       const proof =
         views.wrote !== undefined
           ? `condition of ${label} wrote to its input`
@@ -470,7 +477,7 @@ export class RuleFilter {
         ? 'condition is unknown'
         : `condition is unknown; absent: ${absent.join(', ')}`;
     return {
-      pending: true,
+      kind: 'pending',
       reason: 'UNDETERMINED',
       detail: text,
       proofDetail: text,

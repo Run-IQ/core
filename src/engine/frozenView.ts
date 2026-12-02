@@ -12,7 +12,7 @@ import { FrozenViewWriteError } from '../errors/FrozenViewWriteError.js';
  * The views of one call into plugin code (one `calculate`, one `validateParams`, one
  * `listVariables`, one DSL evaluation). A write into a view is refused with a dedicated error,
  * and the scope notes the reason in a slot of its own, private to this call: when the call ends
- * with a throw and the slot is set, the rule that wrote is excluded with that reason. Nothing the
+ * with a throw and the slot is set, the rule that wrote is pending (or, for a model, still excluded until 9M1 sub-PR 3) with that reason. Nothing the
  * plugin can reach decides it: not the class, the identity or the content of what it throws.
  */
 export class ViewScope {

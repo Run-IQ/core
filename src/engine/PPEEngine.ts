@@ -46,7 +46,7 @@ import { RuleValidator } from '../security/RuleValidator.js';
 import { DominanceResolver } from './DominanceResolver.js';
 import { ExceptionProcessor } from './ExceptionProcessor.js';
 import { ExecutionPipeline } from './ExecutionPipeline.js';
-import { compareRuleIdentity } from './resolveTie.js';
+import { compareByPriorityThenIdentity, compareRuleIdentity } from './resolveTie.js';
 import { TraceBuilder } from './TraceBuilder.js';
 import { PluginSandbox } from '../security/PluginSandbox.js';
 import { SnapshotManager } from '../snapshot/SnapshotManager.js';
@@ -636,14 +636,23 @@ export class PPEEngine {
       value: pipelineResult.outputs.value.value,
       outputs: pipelineResult.outputs,
       breakdown: pipelineResult.breakdown,
-      appliedRules: pipelineResult.applied,
+      // A fired exception carrier is applied: it has no breakdown item and no trace step (R5).
+      appliedRules: [...pipelineResult.applied, ...exceptionResult.firedCarriers].sort(
+        compareByPriorityThenIdentity,
+      ),
       skippedRules,
       // 9M1 (R4): the engine writes no pending rule and no undeclared read yet (sub-PR 2 and 4); the
       // lists are always there, frozen, so that `afterEvaluate` cannot add to them.
       pendingRules: Object.freeze(
         [...allPending].sort((a, b) => compareRuleIdentity(a.rule, b.rule)),
       ),
-      readsUndeclared: Object.freeze([...new Set(filterResult.readsUndeclared)].sort()),
+      // In `compareRuleIdentity` order of the rules, not the order of the label text (R4).
+      readsUndeclared: Object.freeze(
+        [...filterResult.readsUndeclared]
+          .sort((a, b) => compareRuleIdentity(a, b))
+          .map((rule) => ruleLabel(rule))
+          .filter((label, index, labels) => labels.indexOf(label) === index),
+      ),
       trace,
       diagnostics: [...filterResult.diagnostics, ...hookDiagnostics],
       missingFacts: filterResult.missingFacts,

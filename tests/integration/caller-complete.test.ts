@@ -456,7 +456,6 @@ describe('AK3, AK4: the error constructors copy their lists and bound every text
       new errors.DSLNotFoundError(MB),
       new errors.DuplicateRequestError(MB),
       new errors.FrozenViewWriteError(MB),
-      new errors.ChecksumMismatchError(MB, MB),
       new errors.EngineConfigError(MB, MB),
       new errors.CallbackError(MB, new Error(MB)),
       new errors.PluginHookError(MB, 'onInit', new Error(MB)),

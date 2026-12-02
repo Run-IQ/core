@@ -1,3 +1,4 @@
+import { EXCEPTION_MODEL } from '@run-iq/spec';
 import { handleThrown } from '../utils/reflect.js';
 import { DEFAULT_OUTPUT, DEFAULT_OUTPUT_DECLARATION } from '@run-iq/spec';
 import type { JsonValue, OutputDeclaration } from '@run-iq/spec';
@@ -407,6 +408,8 @@ export class ExecutionPipeline {
     for (const pending of [...pendingRules].sort((a, b) =>
       compareByPriorityThenIdentity(a.rule, b.rule),
     )) {
+      // An exception rule feeds no output: a pending carrier marks none (spec section 2).
+      if (pending.rule.model === EXCEPTION_MODEL) continue;
       const name = outputOf(pending.rule);
       const list = feeders.get(name);
       if (list === undefined) feeders.set(name, [pending.rule]);

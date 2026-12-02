@@ -6,6 +6,7 @@ import type { Crossing } from '../engine/pluginBoundary.js';
 import { EXCEPTION_MODEL, verifyRuleChecksum } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
 import type { SkippedRule } from '../types/result.js';
+import { pendingRule } from '../engine/ruleOutcome.js';
 import type { PendingRule } from '../engine/ruleOutcome.js';
 import type { ModelRegistry } from '../registry/ModelRegistry.js';
 import { ValidationError } from '../errors/ValidationError.js';
@@ -88,13 +89,15 @@ export class RuleValidator {
       else if (!pointers) refused.push({ rule, detail: check.detail });
       else if (check.kind === 'refuse') throw new ValidationError(check.detail, [...check.reasons]);
       else {
-        pending.push({
-          rule,
-          reason: 'ERROR',
-          detail: check.detail,
-          proofDetail: check.proofDetail,
-          missing: [],
-        });
+        pending.push(
+          pendingRule({
+            rule,
+            reason: 'ERROR',
+            detail: check.detail,
+            proofDetail: check.proofDetail,
+            missing: [],
+          }),
+        );
       }
     }
 

@@ -82,6 +82,11 @@ export interface ExceptionResult {
    * output (the winner is the one in `shortCircuits`).
    */
   readonly applied: UnsettledException[];
+  /**
+   * The carriers that fired, in processing order: each is in the decision's `appliedRules`, with
+   * no breakdown item and no trace step (R5, ruling 12).
+   */
+  readonly firedCarriers: Rule[];
 }
 
 /** A rule whose exceptions fire, with the static targets of each of them. */
@@ -338,6 +343,7 @@ export class ExceptionProcessor {
       }),
       shortCircuits,
       applied,
+      firedCarriers: fired.map((carrier) => carrier.rule),
     };
   }
 

@@ -31,7 +31,6 @@ const SAMPLES: Record<string, () => errors.PPEError> = {
   HookTimeoutError: () => new errors.HookTimeoutError('p', 'afterEvaluate', 5),
   UnexpectedEngineError: () => new errors.UnexpectedEngineError(new Error('x')),
   EngineConfigError: () => new errors.EngineConfigError('/strict', 'must be true or false'),
-  ChecksumMismatchError: () => new errors.ChecksumMismatchError('a@1', '/rules/0'),
   CallbackError: () => new errors.CallbackError('onSnapshotError', new Error('x')),
 };
 
@@ -385,9 +384,5 @@ describe('AI6: the bounds and pointers the round added', () => {
     expect(configError).toBeInstanceOf(errors.EngineConfigError);
     expect((configError as errors.EngineConfigError).path.length).toBeLessThan(300);
     expect((configError as Error).message.length).toBeLessThan(700);
-
-    const checksum = new errors.ChecksumMismatchError('r'.repeat(5000) + '@1', '/rules/0');
-    expect(checksum.rule.length).toBeLessThan(300);
-    expect(checksum.message.length).toBeLessThan(400);
   });
 });

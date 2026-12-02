@@ -184,6 +184,21 @@ export function breach(message: string): PluginFaultError {
   return faultError({ name: 'ContractError', message: clipped(message, 1024) });
 }
 
+// The breaches that were a promise returned where none is allowed: known by identity, never by text.
+const PROMISE_BREACHES = new WeakSet<object>();
+
+/** The breach of a callback that returned a promise. */
+function promiseBreach(): PluginFaultError {
+  const error = breach('returned a promise, which the contract of this callback does not allow');
+  PROMISE_BREACHES.add(error);
+  return error;
+}
+
+/** True only for the breach the engine raised for a returned promise (never by its text). */
+export function isPromiseBreach(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && PROMISE_BREACHES.has(value);
+}
+
 /** The text of a fault, as one line: its message, or its name when it has none. */
 export function describeFault(fault: PluginFault): string {
   return fault.message !== '' ? fault.message : fault.name;
@@ -278,7 +293,7 @@ export function callSync(fn: Fn, thisArg: unknown, args: unknown[]): unknown {
     }
     if (promising) {
       neutralize(result);
-      throw breach('returned a promise, which the contract of this callback does not allow');
+      throw promiseBreach();
     }
     return result;
   });

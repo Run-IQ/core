@@ -67,7 +67,6 @@ export {
   PluginHookError,
   FrozenViewWriteError,
   EngineConfigError,
-  ChecksumMismatchError,
   CallbackError,
 } from './errors/index.js';
 export {

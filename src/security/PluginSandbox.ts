@@ -3,6 +3,15 @@ import { DSLEvaluationError } from '../errors/DSLEvaluationError.js';
 import { HookTimeoutError } from '../errors/HookTimeoutError.js';
 import type { PPEError } from '../errors/PPEError.js';
 import { handleThrown } from '../utils/reflect.js';
+import { isPromiseBreach } from '../engine/pluginPort.js';
+
+// The evaluation errors whose cause was a promise the evaluator returned: known by identity.
+const PROMISED = new WeakSet<object>();
+
+/** True when `error` was raised because a DSL returned a promise (never decided by its text). */
+export function returnedPromise(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && PROMISED.has(error);
+}
 
 export class PluginSandbox {
   constructor(
@@ -53,7 +62,9 @@ export class PluginSandbox {
       return { answer, elapsedMs: performance.now() - start, limitMs: this.dslTimeout };
     } catch (error) {
       handleThrown(error);
-      throw new DSLEvaluationError(evaluator.dsl, error);
+      const failure = new DSLEvaluationError(evaluator.dsl, error);
+      if (isPromiseBreach(error)) PROMISED.add(failure);
+      throw failure;
     }
   }
 

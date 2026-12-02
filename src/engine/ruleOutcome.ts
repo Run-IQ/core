@@ -59,3 +59,20 @@ export function charsOfResultOutcomes(result: {
 }): number {
   return charsOfOutcomes(result.skippedRules, result.pendingRules);
 }
+
+/** A pending rule as the decision holds it: the entry and its `missing` are frozen (R3). */
+export function pendingRule(fields: {
+  readonly rule: Rule;
+  readonly reason: PendingReason;
+  readonly detail: string;
+  readonly proofDetail: string;
+  readonly missing: readonly JsonPointer[];
+}): PendingRule {
+  return Object.freeze({
+    rule: fields.rule,
+    reason: fields.reason,
+    detail: fields.detail,
+    proofDetail: fields.proofDetail,
+    missing: Object.freeze([...fields.missing]),
+  });
+}

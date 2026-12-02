@@ -80,7 +80,6 @@ const VALID: Record<string, unknown[]> = {
   HookTimeoutError: ['p', 'afterEvaluate', 5],
   UnexpectedEngineError: [new Error('x')],
   EngineConfigError: ['/strict', 'must be true or false'],
-  ChecksumMismatchError: ['a@1', '/rules/0'],
   CallbackError: ['onSnapshotError', new Error('x')],
 };
 type Ctor = new (...args: unknown[]) => Error;

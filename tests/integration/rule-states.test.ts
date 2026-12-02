@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { EXCEPTION_MODEL } from '@run-iq/spec';
 import { PPEEngine } from '../../src/engine/PPEEngine.js';
 import type { DSLEvaluator } from '../../src/types/dsl.js';
 import { makeRule, makeInput, StubModel } from '../helpers.js';
@@ -15,6 +16,12 @@ const KINDS = [
   'dslNotFound',
   'absentRead',
   'nonBoolean',
+  'timeout',
+  'badChecksum',
+  'invalidWindow',
+  'inhibited',
+  'carrier',
+  'pluginSkipped',
 ] as const;
 
 const dsls: DSLEvaluator[] = [
@@ -30,6 +37,15 @@ const dsls: DSLEvaluator[] = [
   },
   { dsl: 'odd', version: '1.0.0', evaluate: () => 'true' as never, listVariables: () => [] },
   { dsl: 'reads', version: '1.0.0', evaluate: () => true, listVariables: () => ['/missing'] },
+  {
+    dsl: 'slow',
+    version: '1.0.0',
+    evaluate: () => {
+      vi.advanceTimersByTime(11);
+      return true;
+    },
+    listVariables: () => [],
+  },
 ];
 
 /** A small seeded generator (mulberry32): the same seed gives the same rule set. */
@@ -47,6 +63,28 @@ const rulesFor = (kinds: readonly (typeof KINDS)[number][]): ReturnType<typeof m
   kinds.map((kind, index) => {
     const base = { id: `r${index}`, model: 'm', priority: 1000 + index };
     switch (kind) {
+      case 'timeout':
+        return makeRule({ ...base, condition: { dsl: 'slow', value: {} } });
+      case 'badChecksum':
+        return { ...makeRule(base), checksum: 'x'.repeat(64) };
+      case 'invalidWindow':
+        // makeRule seals a checksum, which refuses an invalid date: corrupt the rule afterwards.
+        return {
+          ...makeRule(base),
+          timeZone: 'Europe/Paris',
+          effectiveFrom: '2025-01-01',
+        } as never;
+      case 'inhibited':
+        return makeRule({ ...base, id: `inh${index}` });
+      case 'carrier':
+        return makeRule({
+          id: `car${index}`,
+          model: EXCEPTION_MODEL,
+          priority: 9000,
+          exceptions: [{ kind: 'inhibit', targets: { ids: [`inh${index + 1}`] } }],
+        });
+      case 'pluginSkipped':
+        return makeRule({ ...base, id: `ps${index}` });
       case 'applied':
         return makeRule({ ...base, condition: { dsl: 'yes', value: {} } });
       case 'conditionFalse':
@@ -66,20 +104,33 @@ const rulesFor = (kinds: readonly (typeof KINDS)[number][]): ReturnType<typeof m
     }
   });
 
-const engine = (): PPEEngine =>
+const ADDED = makeRule({ id: 'hook-added', model: 'm', priority: 50 });
+
+/** A plugin hook: it skips the rules named `ps...` as a plugin and adds one rule of its own. */
+const hook = (input: unknown, rules: ReadonlyArray<{ id: string }>): unknown => ({
+  input,
+  rules: [...rules.filter((rule) => !rule.id.startsWith('ps')), ADDED],
+  skipped: rules
+    .filter((rule) => rule.id.startsWith('ps'))
+    .map((rule) => ({ rule, reason: 'PLUGIN', detail: 'by the plugin' })),
+});
+
+const engine = (property = false): PPEEngine =>
   new PPEEngine({
     plugins: [
       {
         name: 'h',
         version: '1.0.0',
-        onInit: (c) =>
+        onInit: (c: { modelRegistry: { register(m: StubModel): void } }) =>
           c.modelRegistry.register(
             Object.assign(new StubModel('m', 5), { listVariables: () => [] }),
           ),
-      },
+        ...(property ? { beforeEvaluate: hook } : {}),
+      } as never,
     ],
     dsls,
     strict: false,
+    ...(property ? { onChecksumMismatch: 'skip', timeout: { dsl: 10 } } : {}),
   });
 
 type Labelled = { id: string; version: number };
@@ -92,10 +143,15 @@ type Result = {
 };
 const label = (r: Labelled): string => `${r.id}@${r.version}`;
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('R5, MC1: every rule is in exactly one state', () => {
   it('500 seeded rule sets: the three label sets are disjoint and cover the given rules', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
     const random = seeded(20261202);
-    const e = engine();
+    const e = engine(true);
     for (let round = 0; round < 500; round += 1) {
       const count = 1 + Math.floor(random() * 6);
       const kinds = Array.from(
@@ -112,7 +168,8 @@ describe('R5, MC1: every rule is in exactly one state', () => {
       const pending = result.pendingRules.map((p) => label(p.rule));
       const all = [...applied, ...skipped, ...pending];
       expect(new Set(all).size, `round ${round} ${kinds.join(',')}`).toBe(all.length);
-      expect([...all].sort()).toEqual(rules.map(label).sort());
+      // the given rules and the rule a hook added, each in exactly one list
+      expect([...all].sort()).toEqual([...rules.map(label), label(ADDED)].sort());
       for (const s of result.skippedRules) {
         expect(
           ['DSL_ERROR', 'DSL_NOT_FOUND', 'INVALID_RULE', 'CHECKSUM_MISMATCH', 'OUTPUT_MISMATCH'],
