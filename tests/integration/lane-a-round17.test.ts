@@ -191,7 +191,7 @@ const base = { id: 'tax', version: 1, model: 'tax', params: {}, priority: 1, eff
 const rule = { ...base, checksum: computeRuleChecksum(base) };
 const species = () => { const p = Promise.reject(new Error('late')); p.constructor = { [Symbol.species]: function () { throw new Error('species'); } }; return p; };
 const engine = new PPEEngine({ plugins: [{ name: 'host', version: '1.0.0', onInit: (c) => c.modelRegistry.register(model), beforeEvaluate: species }], dsls: [], strict: false });
-try { await engine.evaluate([rule], { requestId: 'r', data: {}, meta: { tenantId: 't' } }); console.log('resolved'); } catch (e) { console.log(e.name); }
+try { await engine.evaluate([rule], { requestId: 'r', data: {}, meta: { tenantId: 't', effectiveDate: '2024-01-01' } }); console.log('resolved'); } catch (e) { console.log(e.name); }
 await new Promise((r) => setTimeout(r, 50));
 console.log('alive');
 `,

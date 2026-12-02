@@ -92,6 +92,9 @@ The stages after the condition now follow the same rule: a fault of one rule mak
 - A `number` `sum` is exact: every partial sum, with spec's decimal arithmetic, then the output's rounding, then the nearest number, never `-0` (R42, M5). `floatSum` and its 20-digit precision are removed. Cases whose value changes: any sum whose partial sums need more than 20 significant digits (`1e20 + 0.1 - 1e20` was `0`, it is `0.1`).
 - `timeout.pipeline` is also checked after each plugin call returns (hook, DSL, model, `validateParams`, `listVariables`): past it the evaluation rejects `PipelineTimeoutError`, nothing is saved, `onError` is called. `calculate` has no timeout of its own (R43).
 - Interim guard (R32): a carrier that is pending makes the rules it would have inhibited or substituted pending `PENDING_CARRIER` (and a carrier so made pending fires nothing in turn), and a rule of a dominance group below a pending member of higher or equal priority is pending `PENDING_DOMINANT`. 9M2 replaces this wholesale.
+- A lenient evaluation without an evaluation date is refused with `NOT_YET_SUPPORTED` until 9P defines the clock. Migration: callers must provide `meta.effectiveDate` or `meta.dates.effective`; the engine never guesses the current date.
+- A rule whose dimension key is absent from the input is pending `UNDETERMINED` with its `/$dimensions/<key>` missing pointer. Migration: provide every dimension required by the rules, or handle the pending result instead of treating it as a mismatch.
+- After substitution, the model's `listVariables` is called again with the final params; its new reads are checked by R26, R27 and R41 and contribute to `readsUndeclared` (ruling 19).
 
 ### Known gaps of 9M1 sub-PR 5 (DOC6)
 

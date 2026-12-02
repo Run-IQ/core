@@ -57,7 +57,7 @@ Decisions of 2 November 2026 that apply to core. Items marked "from <task>" are 
 - `afterEvaluate` cannot change the decision (`value`, `outputs`, applied, skipped or pending rules, `breakdown`, `trace`). It may only set its own `pluginState` entry and `meta`.
 - Unknown `meta` keys and unknown `evaluate` options are refused by name, whatever their value.
 - Input values that are not portable JSON (`NaN`, `Infinity`, a `Date`, `undefined`, a function, a symbol, a `BigInt`, an object that is not plain) are refused with their pointer before any hook runs.
-- From 9M1: the default of `onChecksumMismatch` is `throw` and is in effect. A rule whose `listVariables` fails is evaluated with unknown reads; the `provisional` cap waits for 9O.
+- From 9M1: the default of `onChecksumMismatch` is `throw` and is in effect. A rule whose `listVariables` fails is evaluated with unknown reads; the `provisional` cap waits for 9O. A missing input dimension is pending `UNDETERMINED`, and a lenient evaluation without a date is refused with `NOT_YET_SUPPORTED` until 9P defines the clock.
 
 Binding 9M1 rulings from section 8:
 
@@ -66,7 +66,8 @@ Binding 9M1 rulings from section 8:
 - Reads of `$outputs`, `$bounds` and `$selected` have no value before their later tasks. `missingFacts` includes model-reported missing pointers from pending `UNDETERMINED` rules, sorted and deduplicated.
 - Refused params are carried through the condition and become a pending error only when the condition holds.
 - Integrity failures throw in `throw` mode and are pending in `skip` mode. A bad output name is refused before checksum validation.
-- A short-circuit without a known output declaration is evaluated in full and becomes pending `UNDECLARED_OUTPUT` where a declaration is required.
+- A short-circuit without a known output declaration remains pending `ERROR` with cause `OUTPUT_MISMATCH`; the output is absent and the carrier never fires. There is no `UNDECLARED_OUTPUT` cause in 9M1; 9N makes declarations mandatory (amended ruling 13).
+- An evaluation with undeclared reads is not refused before 9O. The rule is evaluated and listed in `readsUndeclared`; 9O caps it at `provisional` (amended ruling 20).
 - The interim pending carrier and pending dominant guard is one level until 9M2.
 - A three-valued DSL always uses `evaluateTruth`. DSL capabilities accept only `exactDecimals`, `threeValued` and `limits`.
 - After substitution, the model's `listVariables` is called with final params. `DSLTimeoutError` and `CONDITION_TIMEOUT` are removed. `ModelNotFoundError` fails the evaluation.

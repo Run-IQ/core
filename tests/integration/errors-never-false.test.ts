@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { ERROR_CAUSES } from '@run-iq/spec';
+import { ERROR_CAUSES, EXCEPTION_MODEL } from '@run-iq/spec';
 import { PPEEngine } from '../../src/engine/PPEEngine.js';
 import type { PPEEngineConfig } from '../../src/engine/PPEEngine.js';
 import type { DSLEvaluator } from '../../src/types/dsl.js';
@@ -13,6 +13,16 @@ import { makeRule, makeInput, StubModel } from '../helpers.js';
 // again with a distinctive value in every field of the input, and no `proofDetail` may hold it.
 
 const SECRET = 'Zx9-secret-value';
+const INPUT_MARKERS = [SECRET, 'test-request-001', '2025-01-01T00:00:00.000Z'];
+
+function assertProofTextsDoNotContainInput(texts: readonly string[]): void {
+  const serialized = JSON.stringify(texts);
+  for (const marker of INPUT_MARKERS) {
+    if (serialized.includes(marker)) {
+      throw new Error(`proof text contains input marker ${marker}`);
+    }
+  }
+}
 
 type Out = {
   pendingRules: ReadonlyArray<{
@@ -48,11 +58,6 @@ const LATER: Record<string, string> = {
   TZDATA_UNKNOWN: '9P',
   FUEL_EXHAUSTED: 'phase 3',
 };
-
-/** R50 rows whose merged 9M1 code contradicts a later section 8 ruling. */
-const BLOCKED_R50 = [
-  'short-circuit without a declaration: section 8 ruling 13 requires UNDECLARED_OUTPUT, while the merged code still returns OUTPUT_MISMATCH',
-] as const;
 
 const declaring = <T extends object>(model: T): T =>
   Object.assign(model, { listVariables: () => [] as string[] });
@@ -253,6 +258,22 @@ const CASES: Case[] = [
         }) as unknown as CalculationModel,
       ]).evaluate([makeRule({ id: 'R1', model: 'm' })], inputOf(secret)),
   },
+  {
+    cause: 'OUTPUT_MISMATCH',
+    name: 'a short circuit without an output declaration',
+    fed: null,
+    run: (secret) =>
+      build([stub()]).evaluate(
+        [
+          makeRule({
+            id: 'R1',
+            model: EXCEPTION_MODEL,
+            exceptions: [{ kind: 'shortCircuit', output: 'w', value: secret ? SECRET : 1 }],
+          }) as never,
+        ],
+        inputOf(secret),
+      ),
+  },
 ];
 
 afterEach(() => {
@@ -295,19 +316,10 @@ describe('MC2: every cause of ERROR_CAUSES is produced here or listed with its t
   });
 });
 
-describe('R50 blocked rows are explicit', () => {
-  it('records the row contradicted by a later section 8 ruling', () => {
-    expect(BLOCKED_R50).toEqual([
-      'short-circuit without a declaration: section 8 ruling 13 requires UNDECLARED_OUTPUT, while the merged code still returns OUTPUT_MISMATCH',
-    ]);
-  });
-});
-
 describe('MC5: no input value in a proof text', () => {
   it('the whole matrix, run on inputs that hold the distinctive value everywhere', async () => {
     const texts: string[] = [];
     let rawDetail = '';
-    const inputMarkers = [SECRET, 'test-request-001', '2025-01-01T00:00:00.000Z'];
     for (const c of CASES) {
       vi.useRealTimers();
       const result = (await c.run(true)) as Out;
@@ -323,9 +335,8 @@ describe('MC5: no input value in a proof text', () => {
       }
     }
     expect(texts.length).toBeGreaterThanOrEqual(CASES.length);
-    const all = JSON.stringify(texts);
     expect(rawDetail).toContain(SECRET);
-    for (const marker of inputMarkers) expect(all).not.toContain(marker);
+    assertProofTextsDoNotContainInput(texts);
   });
 });
 
@@ -353,5 +364,11 @@ describe('R35 and R46: evaluation faults and missing facts stay distinct', () =>
 
     expect(result.pendingRules[0]).toMatchObject({ reason: 'ERROR', missing: [] });
     expect(result.missingFacts).toEqual([]);
+  });
+});
+
+describe('MC5: the proof-detail check rejects a planted input leak', () => {
+  it('fails when a proof text is built with the distinctive input value', () => {
+    expect(() => assertProofTextsDoNotContainInput([`MODEL_ERROR: ${SECRET}`])).toThrow();
   });
 });

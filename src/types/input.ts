@@ -9,7 +9,9 @@ export interface EvaluationInput {
     readonly context?: Record<string, unknown> | undefined;
     /**
      * The evaluation date. It is `meta.dates.effective` in the canonical input (`normalizeMeta`);
-     * given with `dates.effective`, the two must name the same instant or date.
+     * given with `dates.effective`, the two must name the same instant or date. An evaluation
+     * without either form is refused in both strict and lenient mode; lenient mode waits for 9P's
+     * clock instead of guessing the current date.
      */
     readonly effectiveDate?: Date | string | undefined;
     /**

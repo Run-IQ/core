@@ -36,6 +36,50 @@ describe('the evaluation date is an input, a rule bound is a rule', () => {
     });
   });
 
+  it('refuses a missing date before beforeEvaluate or a DSL can run', async () => {
+    let hookCalls = 0;
+    let dslCalls = 0;
+    const probe: PPEPlugin = {
+      name: 'probe',
+      version: '1.0.0',
+      onInit: () => undefined,
+      beforeEvaluate: (input, rules) => {
+        hookCalls += 1;
+        return { input, rules };
+      },
+    };
+    const dsl = {
+      dsl: 'probe-dsl',
+      version: '1.0.0',
+      listVariables: () => [],
+      evaluate: () => {
+        dslCalls += 1;
+        return true;
+      },
+    };
+    const error = await new PPEEngine({
+      plugins: [host, probe],
+      dsls: [dsl],
+      strict: false,
+    })
+      .evaluate(
+        [makeRule({ id: 'r1', model: 'm', condition: { dsl: 'probe-dsl', value: {} } })],
+        makeInput({ meta: { tenantId: 't' } }),
+      )
+      .then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error).toMatchObject({
+      message: 'NOT_YET_SUPPORTED',
+      reasons: ['an evaluation date is required until 9P defines the lenient-mode clock'],
+    });
+    expect(hookCalls).toBe(0);
+    expect(dslCalls).toBe(0);
+  });
+
   it('a bound a hook corrupts is a rule rewritten under its name: the evaluation fails', async () => {
     const corrupt: PPEPlugin = {
       name: 'corrupt',

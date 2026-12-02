@@ -71,6 +71,11 @@ export interface PPEEngineConfig {
   readonly plugins: PPEPlugin[];
   readonly dsls: DSLEvaluator[];
   readonly snapshot?: ISnapshotAdapter | undefined;
+  /**
+   * Defaults to `true`. Both strict and lenient evaluations require `meta.effectiveDate` or
+   * `meta.dates.effective`; without one, lenient mode refuses with `NOT_YET_SUPPORTED` until 9P
+   * defines its clock. Strict mode additionally refuses rule conflicts and snapshot failures.
+   */
   readonly strict?: boolean | undefined;
   /**
    * `dsl`: each synchronous DSL call is measured; an answer past it is a pending `TIMEOUT`.
@@ -432,13 +437,19 @@ export class PPEEngine {
   /**
    * Checks an input and makes its plain copy (`InputSanitizer.prepare`), then holds it to strict
    * mode: the evaluation date, as `meta.effectiveDate` or `meta.dates.effective`, must be given.
-   * The caller's input and each input a `beforeEvaluate` hook returns go through here.
+   * Lenient mode also refuses a missing date until 9P defines its clock. The caller's input and
+   * each input a `beforeEvaluate` hook returns go through here.
    */
   #acceptInput(input: unknown): PreparedInput {
     const prepared = InputSanitizer.prepare(input, this.#limits);
-    if (this.#strict && prepared.evaluationDate === undefined) {
-      throw new ValidationError('effectiveDate is required in strict mode', [
-        'meta.effectiveDate or meta.dates.effective must be provided when strict mode is enabled',
+    if (prepared.evaluationDate === undefined) {
+      if (this.#strict) {
+        throw new ValidationError('effectiveDate is required in strict mode', [
+          'meta.effectiveDate or meta.dates.effective must be provided when strict mode is enabled',
+        ]);
+      }
+      throw new ValidationError('NOT_YET_SUPPORTED', [
+        'an evaluation date is required until 9P defines the lenient-mode clock',
       ]);
     }
     return prepared;
@@ -611,6 +622,9 @@ export class PPEEngine {
 
     // Step 5: Rule filtering (on potentially mutated rules)
     signal.throwIfAborted();
+    // #acceptInput has already refused a missing caller date before any hook ran. This second
+    // check is only for the impossible case where a hook returns an input without the caller's
+    // declared date; the hook's own input check raises the same named refusal.
     if (currentDate === undefined) {
       throw new ValidationError('NOT_YET_SUPPORTED', [
         'an evaluation date is required until 9P defines the lenient-mode clock',
