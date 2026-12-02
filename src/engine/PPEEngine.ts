@@ -48,7 +48,7 @@ import { ExceptionProcessor } from './ExceptionProcessor.js';
 import { ExecutionPipeline } from './ExecutionPipeline.js';
 import { compareByPriorityThenIdentity, compareRuleIdentity } from './resolveTie.js';
 import { comparePointers } from '@run-iq/spec';
-import { guardDominants } from './dominanceGuard.js';
+import { guardDominants, releaseDominated } from './dominanceGuard.js';
 import { TraceBuilder } from './TraceBuilder.js';
 import { PluginSandbox } from '../security/PluginSandbox.js';
 import { SnapshotManager } from '../snapshot/SnapshotManager.js';
@@ -72,6 +72,13 @@ export interface PPEEngineConfig {
   readonly dsls: DSLEvaluator[];
   readonly snapshot?: ISnapshotAdapter | undefined;
   readonly strict?: boolean | undefined;
+  /**
+   * `dsl`: each synchronous DSL call is measured; an answer past it is a pending `TIMEOUT`.
+   * `hook`: each awaited hook. `pipeline`: the whole evaluation, by a timer for what is awaited and
+   * by the clock after each plugin call returns (a synchronous call cannot be interrupted): past it
+   * the evaluation rejects `PipelineTimeoutError`, nothing is saved. `calculate` has no timeout of
+   * its own.
+   */
   readonly timeout?:
     | {
         readonly dsl?: number | undefined;
@@ -636,9 +643,25 @@ export class PPEEngine {
       allPending,
       exceptionResult.pendingOutputs,
       filterResult.modelReads,
+      exceptionResult.substituted,
     );
-    allSkipped.push(...pipelineResult.skipped);
     allPending.push(...pipelineResult.pending);
+    // A dominator that ended pending in execution leaves the rule below it pending, never
+    // dominated by a rule that is not in force (R32, one level).
+    const late = releaseDominated(
+      [...allSkipped, ...pipelineResult.skipped],
+      pipelineResult.pending,
+    );
+    allSkipped.length = 0;
+    allSkipped.push(...late.skipped);
+    allPending.push(...late.pending);
+    const finalOutputs =
+      late.pending.length === 0
+        ? pipelineResult.outputs
+        : (executionPipeline.markLate(
+            pipelineResult.outputs,
+            late.pending,
+          ) as typeof pipelineResult.outputs);
     // Every stage lists its own exclusions; the decision lists them by id@version, whatever the
     // order of the rules (the sort is stable: a rule's stages keep their order).
     const skippedRules = [...allSkipped].sort((a, b) => compareRuleIdentity(a.rule, b.rule));
@@ -657,8 +680,8 @@ export class PPEEngine {
     // Build initial result
     let result: UnsealedResult = {
       requestId,
-      value: pipelineResult.outputs.value.value,
-      outputs: pipelineResult.outputs,
+      value: finalOutputs.value.value,
+      outputs: finalOutputs,
       breakdown: pipelineResult.breakdown,
       // A fired exception carrier is applied: it has no breakdown item and no trace step (R5).
       appliedRules: [...pipelineResult.applied, ...exceptionResult.firedCarriers].sort(
@@ -672,10 +695,21 @@ export class PPEEngine {
       ),
       // In `compareRuleIdentity` order of the rules, not the order of the label text (R4).
       readsUndeclared: Object.freeze(
-        // A label once (a Set keeps the first place): linear, the rule set may be 100 000 rules.
+        // A label once (a Set keeps the first place: linear, the rule set may be 100 000 rules).
+        // The reads of a substituted rule are the ones asked again with its final params.
         [
           ...new Set(
-            [...filterResult.readsUndeclared]
+            [
+              ...filterResult.readsUndeclared.filter(
+                (rule) =>
+                  !pipelineResult.rereads.some(
+                    (again) => ruleLabel(again.rule) === ruleLabel(rule),
+                  ),
+              ),
+              ...pipelineResult.rereads
+                .filter((again) => !again.declared)
+                .map((again) => again.rule),
+            ]
               .sort((a, b) => compareRuleIdentity(a, b))
               .map((rule) => ruleLabel(rule)),
           ),
@@ -685,14 +719,16 @@ export class PPEEngine {
       diagnostics: [...filterResult.diagnostics, ...hookDiagnostics],
       // The absent reads of the conditions, and the pointers every pending `UNDETERMINED` rule
       // names (a model's own, R40 and R41): sorted, unique (R46).
-      missingFacts: [
-        ...new Set([
-          ...filterResult.missingFacts,
-          ...allPending.flatMap((pending) =>
-            pending.reason === 'UNDETERMINED' ? pending.missing : [],
-          ),
-        ]),
-      ].sort(comparePointers),
+      missingFacts: Object.freeze(
+        [
+          ...new Set([
+            ...filterResult.missingFacts,
+            ...allPending.flatMap((pending) =>
+              pending.reason === 'UNDETERMINED' ? pending.missing : [],
+            ),
+          ]),
+        ].sort(comparePointers),
+      ),
       pluginState,
       engineVersion: ENGINE_VERSION,
       pluginVersions,

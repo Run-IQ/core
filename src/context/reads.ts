@@ -77,7 +77,19 @@ export function readsOf(
   crossing: Crossing = defaultCrossing(),
 ): Reads {
   // Exported, so a plugin can call it from a getter: what it raises is noted for no read in progress.
-  return isolated(() => computeReads(rule, dsl, model, crossing));
+  return isolated(() => computeReads(rule, dsl, model, crossing, false));
+}
+
+/**
+ * What the model of `rule` reads, asked again: the model's part of `readsOf` alone (the condition
+ * is not asked). The engine uses it after a substitution, with the final params (D-33, R41).
+ */
+export function readsOfModel(
+  rule: Rule,
+  model: CalculationModel<OutputValue> | undefined,
+  crossing: Crossing,
+): Reads {
+  return isolated(() => computeReads(rule, undefined, model, crossing, true));
 }
 
 /**
@@ -97,6 +109,7 @@ function computeReads(
   dsl: DSLEvaluator | undefined,
   model: CalculationModel<OutputValue> | undefined,
   crossing: Crossing,
+  modelOnly: boolean,
 ): Reads {
   const label = `${rule.id}@${rule.version}`;
   const pointers = new Set<JsonPointer>();
@@ -226,7 +239,7 @@ function computeReads(
     }
   };
 
-  if (rule.condition !== undefined) {
+  if (rule.condition !== undefined && !modelOnly) {
     if (dsl?.listVariables === undefined) declared = false;
     else {
       const value = rule.condition.value;
@@ -325,6 +338,7 @@ export function readUndetermined(
         handleThrown(thrown);
         throw malformed('a pointer is not a JSON pointer');
       }
+      if (segments.length === 0) throw malformed('a pointer names the whole document');
       if (segments.includes('-')) throw malformed("a pointer has a '-' segment");
       missing.push(item as JsonPointer);
     }

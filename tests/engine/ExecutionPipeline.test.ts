@@ -76,6 +76,7 @@ describe('ExecutionPipeline', () => {
       applied: [],
       skipped: [],
       pending: [],
+      rereads: [],
     });
   });
 

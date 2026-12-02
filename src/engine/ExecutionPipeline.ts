@@ -30,7 +30,7 @@ import type { EngineLimits } from '../limits.js';
 import type { Contribution } from './OutputCombiner.js';
 import { pendingRule } from './ruleOutcome.js';
 import { isUndetermined } from './undetermined.js';
-import { isMalformedUndetermined, readUndetermined } from '../context/reads.js';
+import { isMalformedUndetermined, readUndetermined, readsOfModel } from '../context/reads.js';
 import type { Crossing } from './pluginBoundary.js';
 import type { PendingRule } from './ruleOutcome.js';
 import type { PendingOutput } from './ExceptionProcessor.js';
@@ -54,6 +54,8 @@ export interface PipelineResult {
   readonly skipped: SkippedRule[];
   /** The rules this stage could not compute (pending `ERROR`), by priority then id@version. */
   readonly pending: PendingRule[];
+  /** Rules whose model reads were asked again after a substitution, and whether they declared them. */
+  readonly rereads: Array<{ rule: Rule; declared: boolean }>;
 }
 
 /** A contribution as the breakdown and the trace record it. */
@@ -149,6 +151,7 @@ export class ExecutionPipeline {
     pendingRules: ReadonlyArray<PendingRule> = [],
     pendingOutputs: ReadonlyArray<PendingOutput> = [],
     modelReads: ReadonlyMap<string, readonly string[]> = new Map(),
+    substituted: ReadonlySet<Rule> = new Set(),
   ): PipelineResult {
     const outputs = new Map<string, DecisionOutput>();
     const steps: Step[] = [];
@@ -156,6 +159,7 @@ export class ExecutionPipeline {
     const skipped: SkippedRule[] = [];
     /** The rules this stage could not compute: pending `ERROR`, never excluded. */
     const own: PendingRule[] = [];
+    const rereads: Array<{ rule: Rule; declared: boolean }> = [];
 
     // A short-circuit step may cite a carrier that a later stage skipped (dominance...): its
     // exceptions fired and are final. `detail.shortCircuit` marks these steps.
@@ -244,7 +248,47 @@ export class ExecutionPipeline {
         // A model that reads an output never reads one without a value (D-33): in 9M1 no output has
         // one before the models run, so it is not called and the rule is pending (R41). Reads of
         // `$bounds`, `$selected` and of absent facts never block the call.
-        const valueReads = (modelReads.get(ruleLabel(rule)) ?? []).filter(
+        const model = this.modelRegistry.get(rule.model);
+        let declaredReads: readonly string[] = modelReads.get(ruleLabel(rule)) ?? [];
+        if (substituted.has(rule)) {
+          // A substitution changed the params: the model is asked what it reads with the final
+          // ones, and that answer decides (R26, R27, R41; ruling 19).
+          const again = readsOfModel(rule, model, this.crossing());
+          rereads.push({ rule, declared: again.declared });
+          const index = again.problems.find((problem) => problem.kind === 'invalid-index');
+          const unavailable = again.modelPointers.find((pointer) => {
+            const [head] = parsePointer(pointer);
+            return (
+              head !== undefined &&
+              head.startsWith('$') &&
+              head !== '$dates' &&
+              head !== '$dimensions' &&
+              head !== '$outputs' &&
+              head !== '$bounds' &&
+              head !== '$selected'
+            );
+          });
+          const fault =
+            index !== undefined
+              ? `reads ${index.pointer ?? ''}, '-' is not an index`
+              : unavailable === undefined
+                ? undefined
+                : `reads /${parsePointer(unavailable)[0] ?? ''}, not available`;
+          if (fault !== undefined) {
+            own.push(
+              pendingRule({
+                rule,
+                reason: 'ERROR',
+                detail: `INVALID_RULE: ${fault}`,
+                proofDetail: `INVALID_RULE: ${fault}`,
+                missing: [],
+              }),
+            );
+            continue;
+          }
+          declaredReads = again.modelPointers;
+        }
+        const valueReads = declaredReads.filter(
           (pointer) => parsePointer(pointer)[0] === '$outputs',
         );
         if (valueReads.length > 0) {
@@ -260,7 +304,6 @@ export class ExecutionPipeline {
           );
           continue;
         }
-        const model = this.modelRegistry.get(rule.model);
         const start = performance.now();
         // The model gets write-trapping views of the engine's frozen data: a write into them is
         // refused with a dedicated error, and the rule that wrote is excluded by that class.
@@ -275,6 +318,8 @@ export class ExecutionPipeline {
         } catch (error) {
           handleThrown(error);
           if (views.wrote === undefined) throw UnexpectedEngineError.foreign(error);
+          // The call came back (a refused write it did not survive): the deadline first (R43).
+          this.deadline();
           own.push(
             pendingRule({
               rule,
@@ -286,6 +331,9 @@ export class ExecutionPipeline {
           );
           continue;
         }
+        // The model came back: past the deadline of the evaluation it rejects it, whatever it
+        // answered (an undetermined value, a write, an output past a bound included) (R43).
+        this.deadline();
         // A refused write taints the call even when the model caught the error and returned
         // normally: the slot of the call is set, so the rule is excluded (AE4).
         if (views.wrote !== undefined) {
@@ -403,8 +451,6 @@ export class ExecutionPipeline {
           );
           continue;
         }
-        // A model that came back past the deadline of the evaluation rejects it (R43).
-        this.deadline();
         const durationMs = Math.round((performance.now() - start) * 100) / 100;
         const read = readCalculation(raw, declaration);
         if (read.kind === 'extra') {
@@ -512,6 +558,7 @@ export class ExecutionPipeline {
       applied: applied.sort(compareByPriorityThenIdentity),
       skipped: skipped.sort((a, b) => compareByPriorityThenIdentity(a.rule, b.rule)),
       pending: own.sort((a, b) => compareByPriorityThenIdentity(a.rule, b.rule)),
+      rereads,
     };
   }
 
@@ -524,6 +571,16 @@ export class ExecutionPipeline {
   /** The crossing of this evaluation: its limits, its budget, its deadline. */
   private crossing(): Crossing {
     return { limits: this.limits, budget: this.budget, deadline: this.deadline };
+  }
+
+  /** Marks the outputs of rules that became pending after the pipeline ran (R32). */
+  markLate(
+    outputs: Record<string, DecisionOutput>,
+    pendingRules: ReadonlyArray<PendingRule>,
+  ): Record<string, DecisionOutput> {
+    const map = new Map(Object.entries(outputs));
+    this.markUndetermined(map, pendingRules, []);
+    return Object.fromEntries([...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   }
 
   private markUndetermined(

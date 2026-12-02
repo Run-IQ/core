@@ -24,7 +24,7 @@ import { UnexpectedEngineError } from '../errors/UnexpectedEngineError.js';
 import { ExceptionPrecedenceError } from '../errors/ExceptionPrecedenceError.js';
 import { deepMerge } from '../utils/deepMerge.js';
 import { compareByPriorityThenIdentity, resolveTie } from './resolveTie.js';
-import { isPlainObject, ruleLabel } from '../utils/values.js';
+import { exceptionsOf, isPlainObject, ruleLabel } from '../utils/values.js';
 import {
   declarationKey,
   declarationOf,
@@ -101,6 +101,8 @@ export interface ExceptionResult {
    * with that carrier as the pending feeder (R33).
    */
   readonly pendingOutputs: PendingOutput[];
+  /** The copies of the rules whose params a substitution replaced (R41 asks their reads again). */
+  readonly substituted: Set<Rule>;
 }
 
 /** An output made undetermined by a pending carrier's short-circuit. */
@@ -188,7 +190,7 @@ export class ExceptionProcessor {
     >();
 
     for (const rule of ordered) {
-      const exceptions = rule.exceptions ?? [];
+      const exceptions = exceptionsOf(rule);
       if (exceptions.length === 0 || excluded.has(rule)) continue;
 
       const mismatch = this.findOutputMismatch(rule, exceptions, ordered);
@@ -314,6 +316,7 @@ export class ExceptionProcessor {
     // Substitutions on the remaining rules, lowest priority first.
     const substitutedBy = new Map<string, Rule[]>();
     const kept: Rule[] = [];
+    const substituted = new Set<Rule>();
     for (const target of ordered) {
       if (final.has(target) || pending.has(target) || target.model === EXCEPTION_MODEL) continue;
       const patches: { carrier: Rule; index: number; exception: Substitute }[] = [];
@@ -386,7 +389,9 @@ export class ExceptionProcessor {
         );
         continue;
       }
-      kept.push({ ...target, params });
+      const replaced = { ...target, params };
+      substituted.add(replaced);
+      kept.push(replaced);
     }
 
     const applied: UnsettledException[] = [];
@@ -427,6 +432,7 @@ export class ExceptionProcessor {
       firedCarriers: fired.map((carrier) => carrier.rule).filter((rule) => !pending.has(rule)),
       pending: [...pending.values()].sort((a, b) => compareByPriorityThenIdentity(a.rule, b.rule)),
       pendingOutputs,
+      substituted,
     };
   }
 
@@ -448,7 +454,7 @@ export class ExceptionProcessor {
         (rule) =>
           rule.priority === priority && (rule.exceptions?.length ?? 0) > 0 && !excluded.has(rule),
       )
-      .map((rule) => this.describeCarrier(rule, rule.exceptions ?? [], ordered));
+      .map((rule) => this.describeCarrier(rule, exceptionsOf(rule), ordered));
     const tie = candidates.filter((c) => seed.includes(c.rule));
     for (let grown = true; grown;) {
       grown = false;
@@ -475,18 +481,30 @@ export class ExceptionProcessor {
     rules: ReadonlyArray<Rule>,
     incoming: ReadonlyArray<PendingRule>,
   ): { rules: Rule[]; blocked: PendingRule[]; outputs: PendingOutput[] } {
-    const queue = incoming
-      .filter((entry) => (entry.rule.exceptions ?? []).length > 0)
-      .map((entry) => entry.rule)
-      .sort(compareByPriorityThenIdentity);
+    // A carrier pending for its short-circuit (R33) is one too: it fires nothing, so its other
+    // targets are pending as well. That is static, found here before any exception fires.
+    const mismatched = new Set(
+      rules.filter((rule) => {
+        const exceptions = exceptionsOf(rule);
+        return (
+          exceptions.length > 0 && this.findOutputMismatch(rule, exceptions, rules) !== undefined
+        );
+      }),
+    );
+    const queue = [
+      ...incoming.filter((entry) => exceptionsOf(entry.rule).length > 0).map((entry) => entry.rule),
+      ...mismatched,
+    ].sort(compareByPriorityThenIdentity);
     const blocked: PendingRule[] = [];
     const outputs: PendingOutput[] = [];
     let remaining = [...rules];
     while (queue.length > 0) {
       queue.sort(compareByPriorityThenIdentity);
       const carrier = queue.shift() as Rule;
-      for (const exception of carrier.exceptions ?? []) {
+      for (const exception of exceptionsOf(carrier)) {
         if (exception.kind === 'shortCircuit') {
+          // The output of a mismatched carrier is marked where its mismatch is found.
+          if (mismatched.has(carrier)) continue;
           const [declaration, ...others] = this.declarationsOf(exception.output, remaining);
           if (declaration !== undefined && others.length === 0) {
             outputs.push({ output: exception.output, carrier, declaration });
@@ -511,7 +529,7 @@ export class ExceptionProcessor {
             }),
           );
           remaining = remaining.filter((rule) => rule !== target);
-          if ((target.exceptions ?? []).length > 0) queue.push(target);
+          if (exceptionsOf(target).length > 0) queue.push(target);
         }
       }
     }

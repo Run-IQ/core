@@ -1,3 +1,4 @@
+import type { RuleException } from '@run-iq/spec';
 import { describeFault, faultOf } from '../engine/pluginPort.js';
 import type { Rule } from '../types/rule.js';
 import { handleThrown } from './reflect.js';
@@ -36,3 +37,13 @@ export function isObject(value: unknown): boolean {
     return false;
   }
 }
+
+/** The exceptions a rule carries: an own member only, never one inherited from a prototype. */
+export const exceptionsOf = (rule: {
+  readonly exceptions?: readonly RuleException[] | undefined;
+}): readonly RuleException[] => (Object.hasOwn(rule, 'exceptions') ? (rule.exceptions ?? []) : []);
+
+/** The dominance group of a rule: an own member only. */
+export const groupOf = (rule: {
+  readonly dominanceGroup?: string | undefined;
+}): string | undefined => (Object.hasOwn(rule, 'dominanceGroup') ? rule.dominanceGroup : undefined);

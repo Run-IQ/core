@@ -874,7 +874,8 @@ describe('ExceptionProcessor', () => {
       const r1 = risk('R1');
       const v = makeRule({ id: 'V', model: 'm' });
       const result = processor.apply([sc, r1, v], 'throw');
-      expect(result.rules).toEqual([r1, v]);
+      // the carrier fires nothing, so what it would have inhibited is pending too (R33, R32)
+      expect(result.rules).toEqual([r1]);
       expect(result.shortCircuits.size).toBe(0);
       expect(result.skipped).toEqual([]);
       expect(result.pending).toEqual([
@@ -885,6 +886,13 @@ describe('ExceptionProcessor', () => {
           reason: 'ERROR',
           detail:
             'OUTPUT_MISMATCH: short-circuit of SC@1 on output riskLevel: value "medium" does not match type enum (low, high)',
+          missing: [],
+        },
+        {
+          rule: v,
+          proofDetail: 'carrier SC@1 is pending',
+          reason: 'PENDING_CARRIER',
+          detail: 'carrier SC@1 is pending',
           missing: [],
         },
       ]);

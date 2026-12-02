@@ -91,3 +91,10 @@ The stages after the condition now follow the same rule: a fault of one rule mak
 - A `number` `sum` is exact: every partial sum, with spec's decimal arithmetic, then the output's rounding, then the nearest number, never `-0` (R42, M5). `floatSum` and its 20-digit precision are removed. Cases whose value changes: any sum whose partial sums need more than 20 significant digits (`1e20 + 0.1 - 1e20` was `0`, it is `0.1`).
 - `timeout.pipeline` is also checked after each plugin call returns (hook, DSL, model, `validateParams`, `listVariables`): past it the evaluation rejects `PipelineTimeoutError`, nothing is saved, `onError` is called. `calculate` has no timeout of its own (R43).
 - Interim guard (R32): a carrier that is pending makes the rules it would have inhibited or substituted pending `PENDING_CARRIER` (and a carrier so made pending fires nothing in turn), and a rule of a dominance group below a pending member of higher or equal priority is pending `PENDING_DOMINANT`. 9M2 replaces this wholesale.
+
+### Known gaps of 9M1 sub-PR 5 (DOC6)
+
+- The interim guard (R32) is one level: a pending carrier makes the rules it would have changed pending, and a pending dominant (known before execution, or ended pending in execution) makes the rule below it pending, but nothing goes further. 9M2 replaces it wholesale.
+- A rule whose reads are not declared (`readsUndeclared`) is still `determined` in 9M1; 9O caps it.
+- After a substitution the model is asked what it reads again with the final params (R41, ruling 19); the condition's reads are not asked again.
+- `number` sums use spec's exported decimal functions. R42 stays open until spec exports `sumNumbers` and core calls it (one implementation).

@@ -1,3 +1,4 @@
+import { groupOf } from '../utils/values.js';
 import type { Rule } from '../types/rule.js';
 import type { SkippedRule } from '../types/result.js';
 import { compareByPriorityThenIdentity, resolveTie } from './resolveTie.js';
@@ -17,13 +18,13 @@ export class DominanceResolver {
     const groups = new Map<string, Rule[]>();
 
     for (const rule of rules) {
-      if (rule.dominanceGroup === undefined) {
+      if (groupOf(rule) === undefined) {
         kept.push(rule);
         continue;
       }
-      const members = groups.get(rule.dominanceGroup) ?? [];
+      const members = groups.get(groupOf(rule) as string) ?? [];
       members.push(rule);
-      groups.set(rule.dominanceGroup, members);
+      groups.set(groupOf(rule) as string, members);
     }
 
     const groupNames = [...groups.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
