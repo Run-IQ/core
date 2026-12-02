@@ -1,5 +1,6 @@
 import { canonicalize } from '@run-iq/spec';
 import type { JsonValue } from '@run-iq/spec';
+import { handleThrown } from './reflect.js';
 
 /**
  * Canonical JSON of a value: `canonicalize` of `@run-iq/spec` (keys sorted at every depth,
@@ -73,10 +74,12 @@ export function isJsonValue(value: unknown): value is JsonValue {
 export function describeValue(value: unknown): string {
   try {
     return canonicalize(value);
-  } catch {
+  } catch (thrown) {
+    handleThrown(thrown);
     try {
       return String(value);
-    } catch {
+    } catch (thrown) {
+      handleThrown(thrown);
       return '(unprintable value)';
     }
   }

@@ -1,6 +1,8 @@
+import { isSpecError } from '../utils/brand.js';
 import Decimal from 'decimal.js';
-import { SpecError, toCanonicalDecimal } from '@run-iq/spec';
+import { toCanonicalDecimal } from '@run-iq/spec';
 import type { JsonValue, OutputRounding, RoundingMode } from '@run-iq/spec';
+import { handleThrown } from '../utils/reflect.js';
 
 /**
  * The most digits a decimal handled by the engine may span, from its highest to its lowest
@@ -62,7 +64,8 @@ export function readDecimal(value: JsonValue): string | undefined {
   try {
     return toCanonicalDecimal(value);
   } catch (e) {
-    if (e instanceof SpecError && e.code === 'INVALID_DECIMAL') return undefined;
+    handleThrown(e);
+    if (isSpecError(e, 'INVALID_DECIMAL')) return undefined;
     throw e;
   }
 }

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { SnapshotManager } from '../../src/snapshot/SnapshotManager.js';
 import { SnapshotFailureError } from '../../src/errors/SnapshotFailureError.js';
 import { InMemorySnapshotAdapter } from '../helpers.js';
+import { captureAdapter } from '../../src/engine/callerCopy.js';
 import type { Snapshot } from '../../src/types/snapshot.js';
 
 const dummySnapshot: Snapshot = {
@@ -37,14 +38,14 @@ const dummySnapshot: Snapshot = {
 describe('SnapshotManager', () => {
   it('saves snapshot successfully', async () => {
     const adapter = new InMemorySnapshotAdapter();
-    const manager = new SnapshotManager(adapter, true);
+    const manager = new SnapshotManager(captureAdapter(adapter) ?? null, true);
     const id = await manager.save(dummySnapshot);
     expect(id).toBe('snap-1');
   });
 
   it('checks existence', async () => {
     const adapter = new InMemorySnapshotAdapter();
-    const manager = new SnapshotManager(adapter, true);
+    const manager = new SnapshotManager(captureAdapter(adapter) ?? null, true);
     await manager.save(dummySnapshot);
     expect(await manager.exists('req-1')).toBe(true);
     expect(await manager.exists('req-999')).toBe(false);
@@ -53,14 +54,14 @@ describe('SnapshotManager', () => {
   it('throws SnapshotFailureError in strict mode on save failure', async () => {
     const adapter = new InMemorySnapshotAdapter();
     adapter.shouldFail = true;
-    const manager = new SnapshotManager(adapter, true);
+    const manager = new SnapshotManager(captureAdapter(adapter) ?? null, true);
     await expect(manager.save(dummySnapshot)).rejects.toThrow(SnapshotFailureError);
   });
 
   it('returns id in lenient mode on save failure', async () => {
     const adapter = new InMemorySnapshotAdapter();
     adapter.shouldFail = true;
-    const manager = new SnapshotManager(adapter, false);
+    const manager = new SnapshotManager(captureAdapter(adapter) ?? null, false);
     const id = await manager.save(dummySnapshot);
     expect(id).toBe('snap-1');
   });
