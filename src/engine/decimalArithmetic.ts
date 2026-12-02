@@ -28,9 +28,6 @@ const SETTINGS: Decimal.Config = {
  * rounds to its own number of places). Sums use a clone sized to their operands instead.
  */
 const Exact = Decimal.clone({ ...SETTINGS, precision: 20 });
-/** For `number` sums: 20 significant digits, as before decimals. */
-const Float = Decimal.clone({ ...SETTINGS, precision: 20 });
-
 /** decimal.js's rounding for each mode: the only place the seven modes are implemented. */
 const ROUNDING: Readonly<Record<RoundingMode, Decimal.Rounding>> = {
   halfUp: Decimal.ROUND_HALF_UP,
@@ -116,10 +113,6 @@ export function exactSum(values: readonly string[]): Decimal {
   });
   return terms.reduce<Decimal>((total, term) => total.plus(term), new Sized(0));
 }
-
-/** The sum of numbers in Decimal to 20 significant digits (`0.1 + 0.2` is `0.3`). */
-export const floatSum = (values: readonly number[]): Decimal =>
-  values.reduce<Decimal>((total, value) => total.plus(String(value)), new Float(0));
 
 /**
  * For the quotient of a value by an increment: wide enough to hold it whole, a value spanning

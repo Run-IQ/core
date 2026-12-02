@@ -6,7 +6,6 @@ import {
   compareNumeric,
   decimalText,
   exactSum,
-  floatSum,
   readDecimal,
   roundDecimal,
   roundNumber,
@@ -125,7 +124,6 @@ describe('decimalArithmetic', () => {
       try {
         Decimal.set({ precision: 5 });
         expect(sumText(['123456789.123', '0.001'])).toBe('123456789.124');
-        expect(floatSum([1e20, 1, -1e20]).toNumber()).toBe(0);
       } finally {
         Decimal.set({ precision: saved });
       }
@@ -202,12 +200,7 @@ describe('decimalArithmetic', () => {
     });
   });
 
-  describe('floatSum and compareNumeric', () => {
-    it('sums numbers in Decimal to 20 significant digits, as before', () => {
-      expect(floatSum([0.1, 0.2]).toNumber()).toBe(0.3);
-      expect(floatSum([1e20, 1, -1e20]).toNumber()).toBe(0);
-    });
-
+  describe('compareNumeric', () => {
     it('compares numbers and decimals exactly', () => {
       expect(compareNumeric('12345678901234567890.2', '12345678901234567890.1')).toBe(1);
       expect(compareNumeric('-1', '0')).toBe(-1);

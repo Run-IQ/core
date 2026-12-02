@@ -476,7 +476,7 @@ describe('OutputCombiner', () => {
       ]);
     });
 
-    it('sums exactly to 20 significant digits, whatever the order', () => {
+    it('sums every partial sum exactly (R42, spec arithmetic), whatever the order', () => {
       const contributions = [
         of(rule('a', 200), 1e20),
         of(rule('b', 100), 1),
@@ -484,7 +484,7 @@ describe('OutputCombiner', () => {
       ];
       for (const order of permutations(contributions)) {
         expect(OutputCombiner.combine('value', NUMBER('sum'), order, 'throw').output?.value).toBe(
-          0,
+          1,
         );
       }
     });

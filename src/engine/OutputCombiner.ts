@@ -7,6 +7,7 @@ import { OutputNotFiniteError } from '../errors/OutputNotFiniteError.js';
 import { DecimalPrecisionError } from '../errors/DecimalPrecisionError.js';
 import { describeValue } from '../utils/json.js';
 import { ruleLabel } from '../utils/values.js';
+import { addDecimals, numberToDecimal, roundDecimal as specRoundDecimal } from '@run-iq/spec';
 import { compareByPriorityThenIdentity, compareRuleIdentity, resolveTie } from './resolveTie.js';
 import { describeMismatch, readContribution, readOutputValue } from './outputDeclaration.js';
 import { pendingRule } from './ruleOutcome.js';
@@ -16,7 +17,6 @@ import {
   compareNumeric,
   decimalText,
   exactSum,
-  floatSum,
   isNumeric,
   numberOf,
   round,
@@ -243,9 +243,16 @@ export const OutputCombiner = {
           value = decimalText(exactSum(numeric.map(String)));
           break;
         }
-        // A number is rounded in Decimal, before it becomes a number.
-        const sum = floatSum(numeric.filter((v): v is number => typeof v === 'number'));
-        const total = numberOf(atOutput === undefined ? sum : round(sum, atOutput));
+        // A number sum is exact (every partial sum), with spec's own arithmetic: what its verifier
+        // recomputes is what core records (R42). Rounded in decimal, before it becomes a number.
+        let exactTotal = '0';
+        for (const v of numeric) {
+          if (typeof v === 'number') exactTotal = addDecimals(exactTotal, numberToDecimal(v));
+        }
+        const rounded =
+          atOutput === undefined ? exactTotal : specRoundDecimal(exactTotal, atOutput);
+        const parsed = Number(rounded);
+        const total = parsed === 0 ? 0 : parsed;
         if (!Number.isFinite(total)) {
           const ids = [...valid].sort((a, b) => compareRuleIdentity(a.rule, b.rule));
           throw new OutputNotFiniteError(name, idsOf(ids));
