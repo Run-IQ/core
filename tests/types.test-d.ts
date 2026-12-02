@@ -418,6 +418,13 @@ describe('9M1 sub-PR 1 (MC7): outcome types', () => {
       (expression: unknown, context: Record<string, unknown>) => TruthResult
     >();
     expectTypeOf<DSLCapabilities['threeValued']>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<DSLCapabilities['limits']>().toEqualTypeOf<
+      Readonly<Record<string, unknown>> | undefined
+    >();
+    expectTypeOf<TruthResult>().toEqualTypeOf<{
+      readonly value: TruthValue;
+      readonly boundedReads?: readonly JsonPointer[];
+    }>();
   });
 
   it('R11: a model may answer undetermined', () => {

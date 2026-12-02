@@ -22,18 +22,28 @@ interface Declared {
  * it again.
  */
 /** The keys a DSL's `capabilities` may have (a strict list: `exactDecimals`, `threeValued`, `limits`). */
-/** The name of one of a DSL's own bounds: an identifier (`maxNodes`, `maxDepth`). */
-const LIMIT_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
 const CAPABILITY_KEYS = ['exactDecimals', 'threeValued', 'limits'] as const;
 
 /**
- * Checks what a DSL promises, once, on the engine's own copy: a plain object whose `exactDecimals`
- * is `true` or `false`, whose `threeValued`, when present, is `true` or `false`, whose `limits`, when
- * present, is a plain object, and with no other key. A shape that is anything else refuses the
- * registration, naming the DSL and the field.
+ * The name of one of a DSL's own bounds: an identifier (`maxNodes`, `maxDepth`). It is core's own
+ * pattern, not the 9L name pattern, which refuses `maxNodes`; the names are the DSL's, core does
+ * not know them.
  */
-function validateCapabilities(dsl: string, capabilities: DSLEvaluator['capabilities']): void {
-  if (capabilities === undefined) return;
+const LIMIT_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
+
+/**
+ * Checks what a DSL promises, once, on the engine's own copy, and returns the frozen record the
+ * engine keeps: a plain object whose `exactDecimals` is `true` or `false`, whose `threeValued`,
+ * when present, is `true` or `false`, whose `limits`, when present, is a plain object, and with no
+ * other key. Only own keys count, so a polluted `Object.prototype` declares nothing; the record has
+ * no prototype for the same reason. A shape that is anything else refuses the registration, naming
+ * the DSL and the field.
+ */
+function validateCapabilities(
+  dsl: string,
+  capabilities: DSLEvaluator['capabilities'],
+): DSLEvaluator['capabilities'] {
+  if (capabilities === undefined) return undefined;
   const named = (field: string, problem: string): Error =>
     new TypeError(`DSL evaluator "${dsl}": ${field} ${problem}`);
   const declared = capabilities as unknown as Record<string, unknown>;
@@ -45,19 +55,24 @@ function validateCapabilities(dsl: string, capabilities: DSLEvaluator['capabilit
       throw named(`capabilities.${key}`, 'is not a known capability');
     }
   }
-  if (typeof declared['exactDecimals'] !== 'boolean') {
+  const own = (key: string): unknown => (Object.hasOwn(declared, key) ? declared[key] : undefined);
+  const exactDecimals = own('exactDecimals');
+  if (typeof exactDecimals !== 'boolean') {
     throw named('capabilities.exactDecimals', 'must be true or false');
   }
-  if (declared['threeValued'] !== undefined && typeof declared['threeValued'] !== 'boolean') {
+  const threeValued = own('threeValued');
+  if (threeValued !== undefined && typeof threeValued !== 'boolean') {
     throw named('capabilities.threeValued', 'must be true or false');
   }
-  const limits = declared['limits'];
+  const limits = own('limits');
+  let ownLimits: Record<string, number> | undefined;
   if (limits !== undefined) {
     if (typeof limits !== 'object' || limits === null || Array.isArray(limits)) {
       throw named('capabilities.limits', 'must be an object');
     }
     // A plain record of the DSL's own bounds: names as identifiers (`maxNodes`), each value a
     // positive safe integer. Core does not know the names; anything else is refused with its path.
+    ownLimits = Object.create(null) as Record<string, number>;
     for (const [key, value] of Object.entries(limits as Record<string, unknown>)) {
       if (!LIMIT_NAME.test(key)) {
         throw named(
@@ -68,9 +83,15 @@ function validateCapabilities(dsl: string, capabilities: DSLEvaluator['capabilit
       if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
         throw named(`capabilities.limits.${key}`, 'must be a positive safe integer');
       }
+      ownLimits[key] = value;
     }
-    Object.freeze(limits);
+    Object.freeze(ownLimits);
   }
+  const record = Object.create(null) as Record<string, unknown>;
+  record['exactDecimals'] = exactDecimals;
+  if (threeValued !== undefined) record['threeValued'] = threeValued;
+  if (ownLimits !== undefined) record['limits'] = ownLimits;
+  return Object.freeze(record) as unknown as DSLEvaluator['capabilities'];
 }
 
 export class DSLRegistry {
@@ -88,11 +109,12 @@ export class DSLRegistry {
         throw new Error(`DSL evaluator "${dsl}" is already registered`);
       }
       const given: unknown = evaluator.capabilities; // read once
-      const capabilities =
+      const capabilities = validateCapabilities(
+        dsl,
         given === undefined
           ? undefined
-          : (copyDeclaration(given, dsl, '/capabilities') as DSLEvaluator['capabilities']);
-      validateCapabilities(dsl, capabilities);
+          : (copyDeclaration(given, dsl, '/capabilities') as DSLEvaluator['capabilities']),
+      );
       const truth: unknown = evaluator.evaluateTruth; // read once
       if (capabilities?.threeValued === true && typeof truth !== 'function') {
         throw new TypeError(
