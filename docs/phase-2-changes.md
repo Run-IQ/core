@@ -107,4 +107,9 @@ The stages after the condition now follow the same rule: a fault of one rule mak
 - `src/engine/settlement.ts` is a pure least-fixed-point implementation of F1 and F2. It accepts rules in play with their three-valued condition `c` and an optional set of failed computations, and returns each rule's state, winner or holder, `force`, `fire` and `effect`. It calls no plugin and reads no clock. Its dependency work list is independent of input order.
 - Evaluation does not use settlement in this sub-PR. `ExceptionProcessor` and `DominanceResolver` remain the deciding stages until 9M2 sub-PR 2.
 - F5 checks the same real selectors used by settlement before the first DSL call. A cycle raises the exported `StratificationError` and stops the evaluation with no DSL call.
+- F5 reports cyclic strongly connected components as `StratificationError.ruleIds`, using sorted
+  `id@version` labels. A carrier that depends on a cycle is not itself reported. For example, a
+  loop `A@1` and `B@1` plus a later carrier that inhibits `A@1` is refused with
+  `ruleIds: ['A@1', 'B@1']`; two same-priority carriers that short-circuit the same output are an
+  accepted tie because only the preceding rival is read.
 - F9 runs the independent reference and seeded oracle on 20,000 sets in the fast suite, including the F1 and F2 checks and order permutations. Short-circuit output checks, throw mode and proof records wait for sub-PR 2. Failed-computation propagation waits for sub-PR 3.

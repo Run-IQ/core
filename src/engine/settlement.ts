@@ -1,4 +1,10 @@
-import { EXCEPTION_MODEL, LOCAL_RULE_SET, canonicalize, matchesSelector } from '@run-iq/spec';
+import {
+  DEFAULT_OUTPUT,
+  EXCEPTION_MODEL,
+  LOCAL_RULE_SET,
+  canonicalize,
+  matchesSelector,
+} from '@run-iq/spec';
 import type { RuleException, RuleSelector } from '@run-iq/spec';
 import type { DimensionSpec } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
@@ -38,6 +44,7 @@ export interface SettlementResult {
 }
 
 const before = (a: Rule, b: Rule): boolean => compareByPriorityThenIdentity(a, b) < 0;
+const identityLabel = (rule: Rule): string => `${rule.id}@${rule.version}`;
 const cOf = (input: SettlementInput): SettlementTruth => input.c;
 
 function ruleForSelector(rule: Rule): {
@@ -64,124 +71,318 @@ export function matchesRuleSelector(target: Rule, selector: RuleSelector, carrie
   return matchesSelector(ruleForSelector(target), selector, carrier.ruleSet ?? LOCAL_RULE_SET);
 }
 
-function selects(carrier: Rule, kind: 'inhibit' | 'substitute', target: Rule): boolean {
-  return exceptionsOf(carrier).some(
-    (exception) =>
-      exception.kind === kind && matchesRuleSelector(target, exception.targets, carrier),
-  );
+interface SubstitutionClaim {
+  readonly carrier: Rule;
+  readonly exception: Extract<RuleException, { kind: 'substitute' }>;
+  readonly key: string;
+  readonly value: string;
 }
 
-function hasShortCircuit(rule: Rule, output: string): boolean {
-  return exceptionsOf(rule).some(
-    (exception) => exception.kind === 'shortCircuit' && exception.output === output,
-  );
+interface SettlementIndex {
+  readonly rules: readonly Rule[];
+  readonly carriers: readonly Rule[];
+  readonly carrierSet: ReadonlySet<Rule>;
+  readonly inhibitedBy: ReadonlyMap<Rule, readonly Rule[]>;
+  readonly substitutedBy: ReadonlyMap<Rule, readonly Rule[]>;
+  readonly holds: ReadonlyMap<Rule, readonly Rule[]>;
+  readonly inhibitedBefore: ReadonlyMap<Rule, readonly Rule[]>;
+  readonly conflictBy: ReadonlyMap<Rule, readonly Rule[]>;
+  readonly groupMembers: ReadonlyMap<Rule, readonly Rule[]>;
+  readonly dependencies: ReadonlyMap<Rule, ReadonlySet<Rule>>;
 }
 
-function hasConflictingSubstitution(
-  a: Extract<RuleException, { kind: 'substitute' }>,
-  b: Extract<RuleException, { kind: 'substitute' }>,
-): boolean {
-  return Object.keys(a.params).some(
-    (key) =>
-      Object.hasOwn(b.params, key) && canonicalize(a.params[key]) !== canonicalize(b.params[key]),
-  );
+type RuleMap = Map<Rule, Rule[]>;
+
+function addToMap<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const values = map.get(key);
+  if (values === undefined) map.set(key, [value]);
+  else values.push(value);
 }
 
-function rivals(a: Rule, b: Rule, rules: readonly Rule[]): boolean {
-  if (a === b || a.priority !== b.priority) return false;
-  const aExceptions = exceptionsOf(a);
-  const bExceptions = exceptionsOf(b);
-  if (aExceptions.some((left) => left.kind === 'shortCircuit' && hasShortCircuit(b, left.output))) {
-    return true;
-  }
-  return aExceptions.some(
-    (left) =>
-      left.kind === 'substitute' &&
-      bExceptions.some(
-        (right) =>
-          right.kind === 'substitute' &&
-          hasConflictingSubstitution(left, right) &&
-          rules.some(
-            (target) =>
-              target !== a &&
-              target !== b &&
-              matchesRuleSelector(target, left.targets, a) &&
-              matchesRuleSelector(target, right.targets, b),
-          ),
-      ),
-  );
+function addUnique<K, V>(map: Map<K, Set<V>>, key: K, value: V): void {
+  const values = map.get(key);
+  if (values === undefined) map.set(key, new Set([value]));
+  else values.add(value);
 }
 
-function dependenciesOf(x: Rule, rules: readonly Rule[], carriers: readonly Rule[]): Set<Rule> {
-  const dependencies = new Set<Rule>();
-  for (const carrier of carriers) {
-    if (
-      (before(carrier, x) && (selects(carrier, 'inhibit', x) || selects(x, 'inhibit', carrier))) ||
-      rivals(carrier, x, rules)
-    ) {
-      dependencies.add(carrier);
+function indexOfRules(rules: readonly Rule[]): {
+  readonly byId: ReadonlyMap<string, readonly Rule[]>;
+  readonly byTag: ReadonlyMap<string, readonly Rule[]>;
+  readonly byOutput: ReadonlyMap<string, readonly Rule[]>;
+  readonly byModel: ReadonlyMap<string, readonly Rule[]>;
+  readonly byRuleSet: ReadonlyMap<string, readonly Rule[]>;
+  readonly byDimension: ReadonlyMap<string, readonly Rule[]>;
+} {
+  const byId = new Map<string, Rule[]>();
+  const byTag = new Map<string, Rule[]>();
+  const byOutput = new Map<string, Rule[]>();
+  const byModel = new Map<string, Rule[]>();
+  const byRuleSet = new Map<string, Rule[]>();
+  const byDimension = new Map<string, Rule[]>();
+  for (const rule of rules) {
+    addToMap(byId, rule.id, rule);
+    addToMap(byModel, rule.model, rule);
+    addToMap(byRuleSet, rule.ruleSet ?? LOCAL_RULE_SET, rule);
+    addToMap(byOutput, rule.output ?? DEFAULT_OUTPUT, rule);
+    for (const tag of rule.tags) addToMap(byTag, tag, rule);
+    for (const [key, value] of Object.entries(rule.dimensions ?? {})) {
+      addToMap(byDimension, `${key}\u0000${canonicalize(value)}`, rule);
     }
   }
-  if (x.dominanceGroup !== undefined) {
-    for (const member of rules) {
-      if (
-        member !== x &&
-        member.dominanceGroup === x.dominanceGroup &&
-        member.priority >= x.priority
-      ) {
-        if (exceptionsOf(member).length > 0) dependencies.add(member);
-        for (const carrier of carriers) {
-          if (carrier !== member && selects(carrier, 'inhibit', member)) {
-            dependencies.add(carrier);
+  return { byId, byTag, byOutput, byModel, byRuleSet, byDimension };
+}
+
+function bucketForSelector(
+  selector: RuleSelector,
+  indexes: ReturnType<typeof indexOfRules>,
+): readonly Rule[] | undefined {
+  const buckets: Rule[][] = [];
+  const add = (
+    values: readonly string[] | undefined,
+    index: ReadonlyMap<string, readonly Rule[]>,
+  ): void => {
+    if (values === undefined || values.length === 0) return;
+    if (values.some((value) => value.includes(':'))) return;
+    const bucket = new Set<Rule>();
+    for (const value of values) for (const rule of index.get(value) ?? []) bucket.add(rule);
+    buckets.push([...bucket]);
+  };
+  add(selector.ids, indexes.byId);
+  add(selector.models, indexes.byModel);
+  add(selector.tags, indexes.byTag);
+  add(selector.outputs, indexes.byOutput);
+  add(selector.ruleSets, indexes.byRuleSet);
+  if (selector.dimensions !== undefined) {
+    for (const [key, value] of Object.entries(selector.dimensions)) {
+      buckets.push([...(indexes.byDimension.get(`${key}\u0000${canonicalize(value)}`) ?? [])]);
+    }
+  }
+  if (buckets.length === 0) return undefined;
+  return buckets.reduce((smallest, bucket) =>
+    bucket.length < smallest.length ? bucket : smallest,
+  );
+}
+
+function selectedTargets(
+  carrier: Rule,
+  exception: Extract<RuleException, { kind: 'inhibit' | 'substitute' }>,
+  rules: readonly Rule[],
+  indexes: ReturnType<typeof indexOfRules>,
+): Rule[] {
+  const candidates = bucketForSelector(exception.targets, indexes) ?? rules;
+  return candidates.filter(
+    (target) =>
+      target !== carrier &&
+      !(exception.kind === 'substitute' && target.model === EXCEPTION_MODEL) &&
+      matchesRuleSelector(target, exception.targets, carrier),
+  );
+}
+
+function buildIndex(rules: readonly Rule[]): SettlementIndex {
+  const ordered = [...rules].sort(compareByPriorityThenIdentity);
+  const carriers = ordered.filter((rule) => exceptionsOf(rule).length > 0);
+  const indexes = indexOfRules(ordered);
+  const inhibitedBy: RuleMap = new Map();
+  const substitutedBy: RuleMap = new Map();
+  const inhibitedTargets: RuleMap = new Map();
+  const subClaims = new Map<Rule, SubstitutionClaim[]>();
+  const shortCircuits = new Map<string, Rule[]>();
+
+  for (const carrier of carriers) {
+    for (const exception of exceptionsOf(carrier)) {
+      if (exception.kind === 'shortCircuit') {
+        addToMap(shortCircuits, exception.output, carrier);
+        continue;
+      }
+      for (const target of selectedTargets(carrier, exception, ordered, indexes)) {
+        if (exception.kind === 'inhibit') {
+          addToMap(inhibitedTargets, carrier, target);
+          addToMap(inhibitedBy, target, carrier);
+        } else {
+          addToMap(substitutedBy, target, carrier);
+          for (const [key, value] of Object.entries(exception.params)) {
+            addToMap(subClaims, target, {
+              carrier,
+              exception,
+              key,
+              value: canonicalize(value),
+            });
           }
         }
       }
     }
   }
-  return dependencies;
-}
 
-function dependencyGraph(rules: readonly Rule[], carriers: readonly Rule[]): Map<Rule, Set<Rule>> {
-  return new Map(carriers.map((carrier) => [carrier, dependenciesOf(carrier, rules, carriers)]));
-}
+  const rivalSets = new Map<Rule, Set<Rule>>();
+  const addRival = (a: Rule, b: Rule): void => {
+    if (a.priority !== b.priority || a === b) return;
+    addUnique(rivalSets, a, b);
+    addUnique(rivalSets, b, a);
+  };
+  for (const claimants of shortCircuits.values()) {
+    for (let left = 0; left < claimants.length; left += 1) {
+      for (let right = left + 1; right < claimants.length; right += 1) {
+        addRival(claimants[left] as Rule, claimants[right] as Rule);
+      }
+    }
+  }
+  for (const claims of subClaims.values()) {
+    for (let left = 0; left < claims.length; left += 1) {
+      for (let right = left + 1; right < claims.length; right += 1) {
+        const a = claims[left] as SubstitutionClaim;
+        const b = claims[right] as SubstitutionClaim;
+        if (a.key === b.key && a.value !== b.value && a.carrier !== b.carrier) {
+          addRival(a.carrier, b.carrier);
+        }
+      }
+    }
+  }
 
-function identityLabel(rule: Rule): string {
-  return `${rule.id}@${rule.version}`;
-}
+  const inhibitedBefore = new Map<Rule, Rule[]>();
+  const conflictBy = new Map<Rule, Rule[]>();
+  const holds = new Map<Rule, Rule[]>();
+  const groupMembers = new Map<Rule, Rule[]>();
+  const dependencies = new Map<Rule, Set<Rule>>();
+  const carrierSet = new Set(carriers);
+  const groups = new Map<string, Rule[]>();
+  for (const rule of ordered) {
+    if (rule.dominanceGroup !== undefined) addToMap(groups, rule.dominanceGroup, rule);
+  }
 
-/** Returns the nodes left behind by the same dependency walk used to settle force. */
-export function findStratificationCycle(rules: readonly Rule[]): readonly Rule[] | undefined {
-  const ordered = [...rules].sort(compareByPriorityThenIdentity);
-  const carriers = ordered.filter((rule) => exceptionsOf(rule).length > 0);
-  const graph = dependencyGraph(ordered, carriers);
-  const reverse = new Map<Rule, Rule[]>();
-  const remaining = new Map<Rule, number>();
+  for (const rule of ordered) {
+    const inhibitors = inhibitedBy.get(rule) ?? [];
+    inhibitedBefore.set(
+      rule,
+      inhibitors.filter((carrier) => before(carrier, rule)),
+    );
+    holds.set(
+      rule,
+      [...new Set([...inhibitors, ...(substitutedBy.get(rule) ?? [])])].sort(
+        compareByPriorityThenIdentity,
+      ),
+    );
+  }
+
   for (const carrier of carriers) {
-    remaining.set(carrier, graph.get(carrier)?.size ?? 0);
-    for (const dependency of graph.get(carrier) ?? []) {
-      const users = reverse.get(dependency);
-      if (users === undefined) reverse.set(dependency, [carrier]);
-      else users.push(carrier);
+    const rivals = [...(rivalSets.get(carrier) ?? [])]
+      .filter((other) => before(other, carrier))
+      .sort(compareByPriorityThenIdentity);
+    const conflicts = [
+      ...(inhibitedTargets.get(carrier) ?? []).filter(
+        (target) => carrierSet.has(target) && before(target, carrier),
+      ),
+      ...rivals,
+    ];
+    conflictBy.set(carrier, [...new Set(conflicts)].sort(compareByPriorityThenIdentity));
+  }
+
+  for (const rule of ordered) {
+    const members =
+      rule.dominanceGroup === undefined
+        ? []
+        : (groups.get(rule.dominanceGroup) ?? []).filter(
+            (member) =>
+              member !== rule &&
+              member.dominanceGroup === rule.dominanceGroup &&
+              member.priority >= rule.priority,
+          );
+    groupMembers.set(rule, members);
+  }
+
+  for (const carrier of carriers) {
+    const reads = new Set<Rule>();
+    for (const other of inhibitedBy.get(carrier) ?? [])
+      if (before(other, carrier)) reads.add(other);
+    for (const other of inhibitedTargets.get(carrier) ?? []) {
+      if (carrierSet.has(other) && before(other, carrier)) reads.add(other);
+    }
+    for (const other of rivalSets.get(carrier) ?? []) {
+      if (before(other, carrier)) reads.add(other);
+    }
+    for (const member of groupMembers.get(carrier) ?? []) {
+      if (carrierSet.has(member)) reads.add(member);
+      for (const inhibitor of inhibitedBy.get(member) ?? []) {
+        if (inhibitor !== member) reads.add(inhibitor);
+      }
+    }
+    dependencies.set(carrier, reads);
+  }
+
+  return {
+    rules: ordered,
+    carriers,
+    carrierSet,
+    inhibitedBy,
+    substitutedBy,
+    holds,
+    inhibitedBefore,
+    conflictBy,
+    groupMembers,
+    dependencies,
+  };
+}
+
+/** Returns the labels in the cyclic strongly connected components of the F1 dependency graph. */
+export function findStratificationCycle(rules: readonly Rule[]): readonly Rule[] | undefined {
+  const graph = buildIndex(rules).dependencies;
+  const nodes = [...graph.keys()];
+  const reverse = new Map<Rule, Rule[]>();
+  for (const node of nodes) {
+    for (const dependency of graph.get(node) ?? []) addToMap(reverse, dependency, node);
+  }
+
+  const visited = new Set<Rule>();
+  const order: Rule[] = [];
+  for (const start of nodes) {
+    if (visited.has(start)) continue;
+    const stack: Array<{ rule: Rule; exit: boolean }> = [{ rule: start, exit: false }];
+    while (stack.length > 0) {
+      const frame = stack.pop() as { rule: Rule; exit: boolean };
+      if (frame.exit) {
+        order.push(frame.rule);
+        continue;
+      }
+      if (visited.has(frame.rule)) continue;
+      visited.add(frame.rule);
+      stack.push({ rule: frame.rule, exit: true });
+      for (const dependency of graph.get(frame.rule) ?? []) {
+        if (!visited.has(dependency)) stack.push({ rule: dependency, exit: false });
+      }
     }
   }
-  const queue = carriers.filter((carrier) => remaining.get(carrier) === 0);
-  for (let index = 0; index < queue.length; index += 1) {
-    const settled = queue[index] as Rule;
-    for (const user of reverse.get(settled) ?? []) {
-      const next = (remaining.get(user) ?? 0) - 1;
-      remaining.set(user, next);
-      if (next === 0) queue.push(user);
+
+  const assigned = new Set<Rule>();
+  const cyclic = new Set<Rule>();
+  for (let index = order.length - 1; index >= 0; index -= 1) {
+    const start = order[index] as Rule;
+    if (assigned.has(start)) continue;
+    const component: Rule[] = [];
+    const stack = [start];
+    assigned.add(start);
+    while (stack.length > 0) {
+      const rule = stack.pop() as Rule;
+      component.push(rule);
+      for (const user of reverse.get(rule) ?? []) {
+        if (!assigned.has(user)) {
+          assigned.add(user);
+          stack.push(user);
+        }
+      }
+    }
+    const first = component[0];
+    if (
+      first !== undefined &&
+      (component.length > 1 || (graph.get(first) ?? new Set()).has(first))
+    ) {
+      for (const rule of component) cyclic.add(rule);
     }
   }
-  const processed = new Set(queue);
-  const cycle = carriers.filter((carrier) => !processed.has(carrier));
-  return cycle.length === 0
-    ? undefined
-    : cycle.sort((a, b) => {
-        const left = identityLabel(a);
-        const right = identityLabel(b);
-        return left < right ? -1 : left > right ? 1 : 0;
-      });
+  if (cyclic.size === 0) return undefined;
+  return [...cyclic].sort((a, b) => {
+    const left = identityLabel(a);
+    const right = identityLabel(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
 }
 
 export function staticCycle(rules: readonly Rule[]): boolean {
@@ -204,26 +405,19 @@ export function settle(
   inputs: readonly SettlementInput[],
   failures: ReadonlySet<Rule> = new Set(),
 ): SettlementResult {
-  const orderedInputs = [...inputs].sort((a, b) => compareByPriorityThenIdentity(a.rule, b.rule));
-  const rules = orderedInputs.map((input) => input.rule);
-  const conditions = new Map(orderedInputs.map((input) => [input.rule, cOf(input)]));
-  const carriers = rules.filter((rule) => exceptionsOf(rule).length > 0);
-  const dependencies = dependencyGraph(rules, carriers);
-  const reverse = new Map<Rule, Rule[]>();
-  for (const [rule, reads] of dependencies) {
-    for (const read of reads) {
-      const users = reverse.get(read);
-      if (users === undefined) reverse.set(read, [rule]);
-      else users.push(rule);
-    }
-  }
-
+  const index = buildIndex(inputs.map((input) => input.rule));
+  const conditions = new Map(inputs.map((input) => [input.rule, cOf(input)]));
   const force = new Map<Rule, SettlementTruth>();
   const conflict = new Map<Rule, SettlementTruth>();
   const fire = new Map<Rule, SettlementTruth>();
   const effect = new Map<Rule, SettlementTruth>();
-  const queue = [...carriers];
-  const queued = new Set(carriers);
+  const reverse = new Map<Rule, Rule[]>();
+  for (const [rule, reads] of index.dependencies) {
+    for (const read of reads) addToMap(reverse, read, rule);
+  }
+
+  const queue = [...index.carriers];
+  const queued = new Set(index.carriers);
   const enqueueUsers = (rule: Rule): void => {
     for (const user of reverse.get(rule) ?? []) {
       if (!queued.has(user)) {
@@ -232,119 +426,104 @@ export function settle(
       }
     }
   };
+  const setOnce = (
+    map: Map<Rule, SettlementTruth>,
+    rule: Rule,
+    value: SettlementTruth,
+  ): boolean => {
+    if (value === undefined || map.has(rule)) return false;
+    map.set(rule, value);
+    return true;
+  };
   const eff = (carrier: Rule): SettlementTruth =>
     force.get(carrier) === undefined ? undefined : fire.get(carrier);
-  const inhibitors = (rule: Rule): Rule[] =>
-    carriers.filter(
-      (carrier) =>
-        selects(carrier, 'inhibit', rule) &&
-        !(exceptionsOf(rule).length > 0 && before(rule, carrier)),
+  const inhibited = (rule: Rule): SettlementTruth =>
+    or(
+      (index.inhibitedBy.get(rule) ?? [])
+        .filter((carrier) => !(index.carrierSet.has(rule) && before(rule, carrier)))
+        .map(eff),
     );
-  const inhibited = (rule: Rule): SettlementTruth => or(inhibitors(rule).map(eff));
   const alive = (rule: Rule): SettlementTruth => {
-    if (
-      exceptionsOf(rule).length > 0 &&
-      conflict.get(rule) === 1 &&
-      force.get(rule) === undefined
-    ) {
+    const ruleConflict = conflict.get(rule);
+    if (index.carrierSet.has(rule) && ruleConflict === 1 && force.get(rule) === undefined) {
       return undefined;
     }
     const value = and([
       conditions.get(rule),
       not(inhibited(rule)),
-      not(conflict.get(rule) ?? (exceptionsOf(rule).length > 0 ? conflict.get(rule) : 0)),
+      not(ruleConflict ?? (index.carrierSet.has(rule) ? undefined : 0)),
     ]);
     return value === 1 && failures.has(rule) ? undefined : value;
   };
   const beaten = (rule: Rule): SettlementTruth => {
     if (rule.dominanceGroup === undefined) return 0;
     return or(
-      rules
-        .filter(
-          (member) =>
-            member !== rule &&
-            member.dominanceGroup === rule.dominanceGroup &&
-            member.priority >= rule.priority,
-        )
-        .map((member) => {
-          const aliveMember = alive(member);
-          if (member.priority > rule.priority) return aliveMember;
-          if (aliveMember === 1 && !before(member, rule)) return 0;
-          return aliveMember === 1 && conditions.get(rule) === undefined ? undefined : aliveMember;
-        }),
+      (index.groupMembers.get(rule) ?? []).map((member) => {
+        const aliveMember = alive(member);
+        if (member.priority > rule.priority) return aliveMember;
+        if (aliveMember === 1 && !before(member, rule)) return 0;
+        return aliveMember === 1 && conditions.get(rule) === undefined ? undefined : aliveMember;
+      }),
     );
   };
-  const inhibitedBefore = (rule: Rule): SettlementTruth =>
-    or(
-      carriers
-        .filter((carrier) => before(carrier, rule) && selects(carrier, 'inhibit', rule))
-        .map(eff),
-    );
 
-  while (queue.length > 0) {
-    const rule = queue.shift() as Rule;
+  let head = 0;
+  while (head < queue.length) {
+    const rule = queue[head] as Rule;
+    head += 1;
     queued.delete(rule);
-    const nextForce = and([conditions.get(rule), not(inhibitedBefore(rule)), not(beaten(rule))]);
     let changed = false;
-    if (nextForce !== undefined && force.get(rule) === undefined) {
-      force.set(rule, nextForce);
-      effect.set(rule, fire.get(rule));
-      changed = true;
-    }
-    const nextConflict = or([
-      ...carriers
-        .filter((other) => before(other, rule) && selects(rule, 'inhibit', other))
-        .map((other) => fire.get(other)),
-      ...carriers
-        .filter((other) => rivals(other, rule, rules) && before(other, rule))
-        .map((other) => fire.get(other)),
-    ]);
-    if (nextConflict !== undefined && conflict.get(rule) === undefined) {
-      conflict.set(rule, nextConflict);
-      changed = true;
-    }
-    const nextFire = and([force.get(rule), not(conflict.get(rule))]);
-    if (nextFire !== undefined && fire.get(rule) === undefined) {
-      fire.set(rule, nextFire);
-      effect.set(rule, force.get(rule) === undefined ? undefined : nextFire);
-      changed = true;
+    changed =
+      setOnce(
+        force,
+        rule,
+        and([
+          conditions.get(rule),
+          not(or((index.inhibitedBefore.get(rule) ?? []).map(eff))),
+          not(beaten(rule)),
+        ]),
+      ) || changed;
+    changed =
+      setOnce(
+        conflict,
+        rule,
+        or((index.conflictBy.get(rule) ?? []).map((other) => fire.get(other))),
+      ) || changed;
+    changed = setOnce(fire, rule, and([force.get(rule), not(conflict.get(rule))])) || changed;
+    if (force.has(rule)) {
+      const nextEffect = fire.get(rule);
+      if (!effect.has(rule) && nextEffect !== undefined) {
+        effect.set(rule, nextEffect);
+        changed = true;
+      }
     }
     if (changed) enqueueUsers(rule);
   }
 
   const states = new Map<Rule, SettlementRuleState>();
-  const fired = carriers.filter((carrier) => fire.get(carrier) === 1);
-  for (const rule of rules) {
+  const fired = index.carriers.filter((carrier) => fire.get(carrier) === 1);
+  for (const rule of index.rules) {
     const isFired = fire.get(rule) === 1;
-    const holders = carriers.filter(
-      (carrier) =>
-        fire.get(carrier) !== 1 &&
-        eff(carrier) === undefined &&
-        (selects(carrier, 'inhibit', rule) || selects(carrier, 'substitute', rule)),
+    const holders = (index.holds.get(rule) ?? []).filter(
+      (carrier) => fire.get(carrier) !== 1 && eff(carrier) === undefined,
     );
     const b = beaten(rule);
     const h = inhibited(rule);
     if (h === 1 && !isFired) {
-      const winner = inhibitors(rule).find((carrier) => fire.get(carrier) === 1);
+      const winner = (index.inhibitedBy.get(rule) ?? []).find((carrier) => fire.get(carrier) === 1);
       states.set(rule, {
         state: 'out',
         reason: 'INHIBITED',
         ...(winner === undefined ? {} : { winner }),
       });
     } else if (b === 1) {
-      const winner = rules.find(
-        (member) =>
-          member !== rule &&
-          member.dominanceGroup === rule.dominanceGroup &&
-          before(member, rule) &&
-          alive(member) === 1,
-      );
+      const winner = (index.groupMembers.get(rule) ?? []).find((member) => alive(member) === 1);
       states.set(rule, {
         state: 'out',
         reason: winner?.priority === rule.priority ? 'RULE_CONFLICT' : 'DOMINATED',
         ...(winner === undefined ? {} : { winner }),
       });
-    } else if (exceptionsOf(rule).length > 0 && force.get(rule) === 1 && conflict.get(rule) === 1) {
+    } else if (index.carrierSet.has(rule) && force.get(rule) === 1 && conflict.get(rule) === 1) {
       states.set(rule, { state: 'out', reason: 'RULE_CONFLICT' });
     } else if (conditions.get(rule) === undefined) {
       states.set(rule, { state: 'pending', reason: 'UNDETERMINED' });
@@ -361,21 +540,17 @@ export function settle(
         holder: holders[0] as Rule,
       });
     } else if (b === undefined) {
-      const winner = rules.find(
-        (member) =>
-          member !== rule &&
-          member.dominanceGroup === rule.dominanceGroup &&
-          member.priority >= rule.priority &&
-          alive(member) === undefined,
+      const winner = (index.groupMembers.get(rule) ?? []).find(
+        (member) => alive(member) === undefined,
       );
       states.set(rule, {
         state: 'pending',
         reason: 'PENDING_DOMINANT',
         ...(winner === undefined ? {} : { winner }),
       });
-    } else if (exceptionsOf(rule).length > 0 && conflict.get(rule) === 1) {
+    } else if (index.carrierSet.has(rule) && conflict.get(rule) === 1) {
       states.set(rule, { state: 'out', reason: 'RULE_CONFLICT' });
-    } else if (exceptionsOf(rule).length > 0 && conflict.get(rule) === undefined) {
+    } else if (index.carrierSet.has(rule) && conflict.get(rule) === undefined) {
       states.set(rule, { state: 'pending', reason: 'UNDETERMINED' });
     } else {
       states.set(rule, { state: 'live' });

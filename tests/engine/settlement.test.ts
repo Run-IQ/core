@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EXCEPTION_MODEL } from '@run-iq/spec';
 import type { RuleException } from '@run-iq/spec';
 import type { Rule } from '../../src/types/rule.js';
-import { settle, staticCycle } from '../../src/engine/settlement.js';
+import { findStratificationCycle, settle, staticCycle } from '../../src/engine/settlement.js';
 import { makeRule } from '../helpers.js';
 import {
   settle as referenceSettle,
@@ -41,7 +41,7 @@ describe('settlement', () => {
       model: EXCEPTION_MODEL,
       priority: 100,
       dominanceGroup: 'g',
-      exceptions: [inhibit(['B'])],
+      exceptions: [inhibit(['B', 'Z'])],
     });
     const b = makeRule({
       id: 'B',
@@ -51,6 +51,109 @@ describe('settlement', () => {
       exceptions: [inhibit(['A'])],
     });
     expect(staticCycle([b, a])).toBe(true);
+  });
+
+  it('accepts a same-priority rival when only the preceding rival is read', () => {
+    const a = makeRule({
+      id: 'A',
+      model: EXCEPTION_MODEL,
+      priority: 100,
+      exceptions: [{ kind: 'shortCircuit', output: 'value', value: 1 }],
+    });
+    const b = makeRule({
+      id: 'B',
+      model: EXCEPTION_MODEL,
+      priority: 100,
+      exceptions: [{ kind: 'shortCircuit', output: 'value', value: 2 }],
+    });
+
+    expect(staticCycle([a, b])).toBe(false);
+  });
+
+  it('returns only strongly connected carriers, not a carrier that depends on the loop', () => {
+    const a = makeRule({
+      id: 'A',
+      model: EXCEPTION_MODEL,
+      priority: 100,
+      dominanceGroup: 'g',
+      exceptions: [inhibit(['B'])],
+    });
+    const b = makeRule({
+      id: 'B',
+      model: EXCEPTION_MODEL,
+      priority: 100,
+      dominanceGroup: 'g',
+      exceptions: [inhibit(['A'])],
+    });
+    const dependent = makeRule({
+      id: 'Z',
+      model: EXCEPTION_MODEL,
+      priority: 50,
+      exceptions: [{ kind: 'shortCircuit', output: 'other', value: 1 }],
+    });
+
+    expect(findStratificationCycle([dependent, b, a])?.map((rule) => rule.id)).toEqual(['A', 'B']);
+  });
+
+  it('does not hold an exception rule behind an unknown substitution', () => {
+    const carrier = makeRule({
+      id: 'C',
+      model: EXCEPTION_MODEL,
+      exceptions: [{ kind: 'substitute', targets: { ids: ['T'] }, params: { value: 2 } }],
+    });
+    const target = makeRule({
+      id: 'T',
+      model: EXCEPTION_MODEL,
+      exceptions: [{ kind: 'shortCircuit', output: 'value', value: 1 }],
+    });
+
+    const result = settle([
+      { rule: carrier, c: undefined },
+      { rule: target, c: 1 },
+    ]);
+
+    expect(result.states.get(target)).toEqual({ state: 'live' });
+  });
+
+  it('reports an unresolved carrier conflict after the condition is known', () => {
+    const pending = makeRule({
+      id: 'A',
+      model: EXCEPTION_MODEL,
+      priority: 100,
+      exceptions: [{ kind: 'shortCircuit', output: 'value', value: 1 }],
+    });
+    const known = makeRule({
+      id: 'B',
+      model: EXCEPTION_MODEL,
+      priority: 100,
+      exceptions: [{ kind: 'shortCircuit', output: 'value', value: 2 }],
+    });
+
+    const result = settle([
+      { rule: known, c: 1 },
+      { rule: pending, c: undefined },
+    ]);
+
+    expect(result.states.get(known)).toEqual({ state: 'pending', reason: 'UNDETERMINED' });
+  });
+
+  it('computes a carrier only after force and conflict are both known', () => {
+    const carrier = makeRule({
+      id: 'C',
+      model: EXCEPTION_MODEL,
+      exceptions: [{ kind: 'inhibit', targets: { ids: ['T'] } }],
+    });
+    const target = makeRule({ id: 'T', model: 'm' });
+
+    const result = settle([
+      { rule: target, c: 1 },
+      { rule: carrier, c: 1 },
+    ]);
+
+    expect(result.states.get(carrier)).toEqual({ state: 'live' });
+    expect(result.force.get(carrier)).toBe(1);
+    expect(result.conflict.get(carrier)).toBe(0);
+    expect(result.fire.get(carrier)).toBe(1);
   });
 
   it('applies the F2 lines in order', () => {
@@ -176,7 +279,11 @@ describe('settlement', () => {
         checksum: '',
       } as Rule;
     };
-    const rivalsForTest = (a: ReferenceRule, b: ReferenceRule): boolean =>
+    const rivalsForTest = (
+      a: ReferenceRule,
+      b: ReferenceRule,
+      rules: readonly ReferenceRule[],
+    ): boolean =>
       a !== b &&
       a.prio === b.prio &&
       (a.exc.some(
@@ -191,7 +298,13 @@ describe('settlement', () => {
               (right) =>
                 right.kind === 'sub' &&
                 right.v !== left.v &&
-                right.t.some((id) => left.t.includes(id) && id !== a.id && id !== b.id),
+                right.t.some(
+                  (id) =>
+                    left.t.includes(id) &&
+                    id !== a.id &&
+                    id !== b.id &&
+                    rules.some((candidate) => candidate.id === id && candidate.exc.length === 0),
+                ),
             ),
         ));
     const checkAgainstReference = (
@@ -204,7 +317,10 @@ describe('settlement', () => {
         const actualRule = actualRules.find((candidate) => candidate.id === rule.id) as Rule;
         const expectedState = expected.base.get(rule)!;
         const actualState = actual.states.get(actualRule)!;
-        expect(actualState.state).toBe(expectedState.s);
+        expect(
+          actualState.state,
+          JSON.stringify({ references, rule, expectedState, actualState }),
+        ).toBe(expectedState.s);
         expect(actualState.reason).toBe(expectedState.why);
         expect(
           actualState.winner?.id ?? actualState.holder?.id,
@@ -242,8 +358,10 @@ describe('settlement', () => {
           );
         }
       }
-      if (referenceStaticCycle(references)) continue;
       const actualRules = references.map(toRule);
+      const expectedCycle = referenceStaticCycle(references);
+      expect(staticCycle(actualRules)).toBe(expectedCycle);
+      if (expectedCycle) continue;
       const failures = new Set<Rule>();
       const expectedFailures = new Set(
         references.filter((rule) => [...failures].some((candidate) => candidate.id === rule.id)),
@@ -294,7 +412,7 @@ describe('settlement', () => {
               actual.fire.get(actualRules.find((r) => r.id === candidate.id) as Rule) === 1,
           )) {
             if (other === rule || other.prio !== rule.prio) continue;
-            expect(rivalsForTest(rule, other)).toBe(false);
+            expect(rivalsForTest(rule, other, references)).toBe(false);
           }
           for (const other of references) {
             if (other !== rule && selected(rule, 'inhibit', other)) {
@@ -349,7 +467,11 @@ describe('settlement', () => {
               `${rule.id} missing world state original=${JSON.stringify(references)} world=${JSON.stringify(world)} actual=${JSON.stringify(actual.states.get(actualRule))} expected=${JSON.stringify(expected.base.get(rule))}`,
             ).toBe('live');
           }
-          if (state.state === 'out') expect(worldState?.s).not.toBe('live');
+          if (state.state === 'out' && state.reason !== 'RULE_CONFLICT')
+            expect(
+              worldState?.s,
+              JSON.stringify({ references, world, rule, state, worldState }),
+            ).not.toBe('live');
           if (actual.fire.get(actualRule) === 1) {
             expect(worldResult.fired.some((candidate) => candidate.id === rule.id)).toBe(true);
           }

@@ -23,10 +23,11 @@ const cmp = (a: ReferenceRule, b: ReferenceRule): number =>
 const before = (a: ReferenceRule, b: ReferenceRule): boolean => cmp(a, b) < 0;
 const sel = (k: ReferenceRule, kind: string, x: ReferenceRule): boolean =>
   k !== x &&
+  !(kind === 'sub' && x.exc.length > 0) &&
   k.exc.some(
     (e) => (e.kind === 'inhibit' || e.kind === 'sub') && e.kind === kind && e.t.includes(x.id),
   );
-const rivals = (a: ReferenceRule, b: ReferenceRule): boolean =>
+const rivals = (a: ReferenceRule, b: ReferenceRule, rules: ReferenceRule[]): boolean =>
   a !== b &&
   a.prio === b.prio &&
   (a.exc.some((e) => e.kind === 'sc' && b.exc.some((f) => f.kind === 'sc' && f.out === e.out)) ||
@@ -37,7 +38,13 @@ const rivals = (a: ReferenceRule, b: ReferenceRule): boolean =>
           (f) =>
             f.kind === 'sub' &&
             e.v !== f.v &&
-            e.t.some((t) => f.t.includes(t) && t !== a.id && t !== b.id),
+            e.t.some(
+              (t) =>
+                f.t.includes(t) &&
+                t !== a.id &&
+                t !== b.id &&
+                rules.some((rule) => rule.id === t && rule.exc.length === 0),
+            ),
         ),
     ));
 const not = (v: number | undefined): number | undefined => (v === undefined ? undefined : 1 - v);
@@ -53,7 +60,7 @@ function reads(
   const on = new Set(
     carriers.filter((k) => before(k, x) && (sel(k, 'inhibit', x) || sel(x, 'inhibit', k))),
   );
-  for (const k of carriers) if (rivals(k, x)) if (before(k, x)) on.add(k);
+  for (const k of carriers) if (rivals(k, x, rules)) if (before(k, x)) on.add(k);
   if (x.group)
     for (const m of rules)
       if (m !== x && m.group === x.group && m.prio >= x.prio) {
@@ -120,7 +127,7 @@ export function settle(all: ReferenceRule[], failures = new Set<ReferenceRule>()
       }
       const k = or([
         ...carriers.filter((o) => before(o, x) && sel(x, 'inhibit', o)).map((o) => fire.get(o)),
-        ...carriers.filter((o) => rivals(o, x) && before(o, x)).map((o) => fire.get(o)),
+        ...carriers.filter((o) => rivals(o, x, rules) && before(o, x)).map((o) => fire.get(o)),
       ]);
       if (k !== undefined && conf.get(x) === undefined) {
         conf.set(x, k);

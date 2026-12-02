@@ -4,14 +4,14 @@ import { markEngineError, sealEngineError } from './engineError.js';
 
 export class StratificationError extends PPEError {
   public readonly kind = 'cycle' as const;
-  public readonly labels: readonly string[];
+  public readonly ruleIds: readonly string[];
   public readonly outputs: readonly string[];
 
-  constructor(labels: readonly string[]) {
-    labels = [...strings('StratificationError', 0, labels)].sort();
-    super(`Stratification cycle: ${labels.join(', ')}`, 'STRATIFICATION');
+  constructor(ruleIds: readonly string[]) {
+    ruleIds = [...strings('StratificationError', 0, ruleIds)].sort();
+    super(`Stratification cycle: ${ruleIds.join(', ')}`, 'STRATIFICATION');
     this.name = 'StratificationError';
-    this.labels = Object.freeze([...labels]);
+    this.ruleIds = Object.freeze([...ruleIds]);
     this.outputs = Object.freeze([]);
     sealEngineError(this, new.target, StratificationError);
   }

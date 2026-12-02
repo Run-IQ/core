@@ -47,7 +47,7 @@ describe('stratification', () => {
       name: 'StratificationError',
       code: 'STRATIFICATION',
       kind: 'cycle',
-      labels: ['carrier@1'],
+      ruleIds: ['carrier@1'],
       outputs: [],
     });
     expect(calls).toBe(0);
