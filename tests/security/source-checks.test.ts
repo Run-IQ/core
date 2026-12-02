@@ -39,26 +39,11 @@ describe('MC4: no deprecated exclusion written by core', () => {
     expect(offending(deprecatedReason, "  reason: 'CONDITION_FALSE',", 'x.ts')).toHaveLength(0);
   });
 
-  /**
-   * The files that still write one of these reasons, all of them from the execution and params
-   * stages that 9M1 sub-PR 3 turns into pending rules (R18, R33 to R39). This set only shrinks: a
-   * file is removed from it when its stage is converted, and no file may join it.
-   */
-  const UNTIL_SUB_PR_3 = [
-    'src/engine/ExceptionProcessor.ts',
-    'src/engine/ExecutionPipeline.ts',
-    'src/engine/OutputCombiner.ts',
-    'src/security/RuleValidator.ts',
-  ];
-
-  it('src/ writes no exclusion with a reason of R9 outside the stages named for sub-PR 3', () => {
-    const files = new Set<string>();
-    for (const file of SOURCES) {
-      if (offending(deprecatedReason, readFileSync(file, 'utf8'), file).length > 0) {
-        files.add(file.slice(file.indexOf('src/')));
-      }
-    }
-    expect([...files].sort()).toEqual(UNTIL_SUB_PR_3);
+  it('src/ never builds an exclusion with a reason of R9', () => {
+    const found = SOURCES.flatMap((file) =>
+      offending(deprecatedReason, readFileSync(file, 'utf8'), file),
+    );
+    expect(found).toEqual([]);
   });
 });
 

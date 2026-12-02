@@ -9,6 +9,8 @@ import { describeValue } from '../utils/json.js';
 import { ruleLabel } from '../utils/values.js';
 import { compareByPriorityThenIdentity, compareRuleIdentity, resolveTie } from './resolveTie.js';
 import { describeMismatch, readContribution, readOutputValue } from './outputDeclaration.js';
+import { pendingRule } from './ruleOutcome.js';
+import type { PendingRule } from './ruleOutcome.js';
 import {
   DECIMAL_DIGITS_LIMIT,
   compareNumeric,
@@ -199,22 +201,29 @@ export const OutputCombiner = {
   ): {
     output: DecisionOutput | undefined;
     skipped: SkippedRule[];
+    /** The contributions the declaration refuses: pending `OUTPUT_MISMATCH` (R36). */
+    pending: PendingRule[];
     recorded: Map<Rule, RecordedContribution>;
   } {
     const { perContribution, atOutput } = roundingsOf(declaration);
     const skipped: SkippedRule[] = [];
+    const pending: PendingRule[] = [];
     const valid: Contribution[] = [];
     const recorded = new Map<Rule, RecordedContribution>();
     for (const contribution of [...contributions].sort(byPriorityThenIdentity)) {
       const { rule } = contribution;
       const read = readContribution(contribution.value, declaration);
       if (read === undefined) {
-        skipped.push({
-          rule,
-          reason: 'OUTPUT_MISMATCH',
-          detail: `output ${name}: ${describeMismatch(contribution.value, declaration, true)}`,
-          proofDetail: `OUTPUT_MISMATCH: the contribution of ${ruleLabel(rule)} to output ${name} does not match its declaration`,
-        });
+        pending.push(
+          pendingRule({
+            rule,
+            reason: 'ERROR',
+            detail: `OUTPUT_MISMATCH: output ${name}: ${describeMismatch(contribution.value, declaration, true)}`,
+            // The model, the rule and the type; never the value.
+            proofDetail: `OUTPUT_MISMATCH: model ${rule.model} of ${ruleLabel(rule)} returned a value that is not a ${declaration.type}`,
+            missing: [],
+          }),
+        );
         continue;
       }
       const entered = enter(name, declaration, read, perContribution);
@@ -222,7 +231,7 @@ export const OutputCombiner = {
       recorded.set(rule, entered);
     }
     const head = valid[0];
-    if (head === undefined) return { output: undefined, skipped, recorded };
+    if (head === undefined) return { output: undefined, skipped, pending, recorded };
 
     const values = valid.map((c) => c.value);
     const numeric = values.filter(isNumeric); // all of them for sum, max and min (readValue)
@@ -305,6 +314,7 @@ export const OutputCombiner = {
         pending: [],
       },
       skipped,
+      pending,
       recorded,
     };
   },
