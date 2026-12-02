@@ -1,5 +1,5 @@
 import { isSpecError } from '../utils/brand.js';
-import { toExecutableRule, validateRuleDefinition } from '@run-iq/spec';
+import { toExecutableRule, validateStoredRuleDefinition } from '@run-iq/spec';
 import type { RuleDefinitionInput } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
 import { ValidationError } from '../errors/ValidationError.js';
@@ -13,7 +13,7 @@ import { handleThrown } from './reflect.js';
  * (`CHECKSUM_MISMATCH`).
  *
  * Throws `ValidationError` when a required field is mistyped or the rule is not a valid
- * definition; then `reasons` lists every problem found by `validateRuleDefinition`.
+ * definition; then `reasons` lists every problem found by `validateStoredRuleDefinition`.
  */
 export function hydrateRule(raw: Record<string, unknown>): Rule {
   if (typeof raw.id !== 'string') {
@@ -40,7 +40,7 @@ export function hydrateRule(raw: Record<string, unknown>): Rule {
     handleThrown(error);
     if (isSpecError(error)) {
       // Report every problem of the rule, not only the first one normalization hit.
-      const { errors } = validateRuleDefinition(raw);
+      const { errors } = validateStoredRuleDefinition(raw);
       const reasons = errors.length > 0 ? errors : [error.message];
       throw new ValidationError(
         `Invalid rule ${raw.id}@${raw.version}: ${reasons.join('; ')}`,
