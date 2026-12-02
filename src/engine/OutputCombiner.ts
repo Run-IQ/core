@@ -18,8 +18,6 @@ import {
   decimalText,
   exactSum,
   isNumeric,
-  numberOf,
-  round,
   roundDecimal,
   roundNumber,
   decimalSpan,
