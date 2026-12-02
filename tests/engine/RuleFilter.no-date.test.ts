@@ -15,7 +15,7 @@ describe('RuleFilter Date construction', () => {
       model: 'm',
       params: {},
       priority: 1,
-      effectiveFrom: '2024-01-01',
+      effectiveFrom: '0001-01-01',
       effectiveUntil: null,
       dimensions: {},
       tags: [],
@@ -28,7 +28,7 @@ describe('RuleFilter Date construction', () => {
     } as EvaluationInput;
 
     const filter = new RuleFilter(new DSLRegistry(), new PluginSandbox());
-    const result = await filter.filter([rule], input, new Date('2024-06-01'));
+    const result = await filter.filter([rule], input, new Date('0001-01-01T00:00:00.000Z'));
     expect(result.passed).toEqual([rule]);
   });
 });

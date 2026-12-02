@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import vm from 'node:vm';
 import { PPEEngine } from '../../src/engine/PPEEngine.js';
 import type { PPEEngineConfig } from '../../src/engine/PPEEngine.js';
 import { PluginHookError } from '../../src/errors/PluginHookError.js';
@@ -674,6 +675,66 @@ describe('R16: a Date slot under another prototype is not copied as an object', 
     copier.copy({ nested: date }, '/data');
 
     expect(copier.reasons).toEqual(['/data/nested is not JSON: a Date with a plain prototype']);
+  });
+});
+
+describe('R16: Dates at the rule copier boundary', () => {
+  it('lets a plugin return the valid rule while the Date rule is excluded', async () => {
+    const bad = makeRule({ id: 'bad', model: 'flat', params: { rate: 1 } });
+    (bad.params as Record<string, unknown>).date = vm.runInNewContext('new Date(0)');
+    const good = makeRule({ id: 'good', model: 'flat', params: { rate: 7 } });
+    const built = build([
+      pluginWith('h', {
+        beforeEvaluate: (input, rules) => ({ input, rules }),
+      }),
+    ]);
+
+    const result = await built.engine.evaluate([bad, good], makeInput());
+
+    expect(result.appliedRules.map((rule) => rule.id)).toEqual(['good']);
+    expect(result.skippedRules).toEqual([
+      expect.objectContaining({
+        rule: expect.objectContaining({ id: 'bad' }),
+        reason: 'INVALID_RULE',
+      }),
+    ]);
+  });
+
+  it('refuses a cross-realm Date with its pointer', () => {
+    const date = vm.runInNewContext('new Date(0)') as object;
+    const copier = new InputCopier(resolveLimits(), 'maxInputLeaves', false, true);
+
+    copier.copy({ nested: date }, '/data');
+
+    expect(copier.reasons).toEqual([]);
+    expect(copier.refusals).toEqual([
+      '/data/nested is not a plain object: a Date with a foreign prototype',
+    ]);
+  });
+
+  it('refuses a Date subclass with its pointer', () => {
+    class D extends Date {}
+    const copier = new InputCopier(resolveLimits(), 'maxInputLeaves', false, true);
+
+    copier.copy({ nested: new D(0) }, '/data');
+
+    expect(copier.reasons).toEqual([]);
+    expect(copier.refusals).toEqual([
+      '/data/nested is not a plain object: a Date with a foreign prototype',
+    ]);
+  });
+
+  it('copies a genuine Date without retaining the caller object', () => {
+    const date = new Date(0);
+    const copier = new InputCopier(resolveLimits(), 'maxInputLeaves', false, true);
+
+    const copy = copier.copy({ nested: date }, '/data') as { nested: Date };
+
+    expect(copy.nested).toBeInstanceOf(Date);
+    expect(copy.nested).not.toBe(date);
+    expect(copy.nested.getTime()).toBe(0);
+    expect(copier.reasons).toEqual([]);
+    expect(copier.refusals).toEqual([]);
   });
 });
 
