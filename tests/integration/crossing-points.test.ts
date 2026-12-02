@@ -322,8 +322,10 @@ const harness: Harness = {
         rules(1, 'holey'),
         makeInput(),
       );
-      expect(result.skippedRules[0]?.reason).toBe('MODEL_ERROR');
-      expect(result.skippedRules[0]?.detail).toContain('/errors/0');
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules[0]?.reason).toBe('ERROR');
+      expect(result.pendingRules[0]?.detail).toContain('MODEL_ERROR');
+      expect(result.pendingRules[0]?.detail).toContain('/errors/0');
     },
   },
 
@@ -360,8 +362,10 @@ const harness: Harness = {
         rules(1, 'holey'),
         makeInput(),
       );
-      expect(result.skippedRules[0]?.reason).toBe('OUTPUT_MISMATCH');
-      expect(result.skippedRules[0]?.detail).toContain('/value/1');
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules[0]?.reason).toBe('ERROR');
+      expect(result.pendingRules[0]?.detail).toContain('OUTPUT_MISMATCH');
+      expect(result.pendingRules[0]?.detail).toContain('/value/1');
     },
   },
 

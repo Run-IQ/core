@@ -388,17 +388,25 @@ describe('PPEEngine', () => {
         ],
         makeInput(),
       );
-      expect(result.outputs['risk']).toBeUndefined();
-      expect(result.skippedRules.map((s) => [s.rule.id, s.reason, s.detail])).toEqual([
+      expect(result.outputs['risk']).toMatchObject({
+        status: 'undetermined',
+        pending: ['a', 'b'],
+        contributors: [],
+      });
+      expect(result.outputs['risk']).not.toHaveProperty('value');
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules.map((p) => [p.rule.id, p.reason, p.detail, p.missing])).toEqual([
         [
           'a',
-          'OUTPUT_MISMATCH',
-          'rules feeding output risk declare it differently: a@1 enum/highestPriority (low, high); b@1 string/highestPriority',
+          'ERROR',
+          'OUTPUT_MISMATCH: rules feeding output risk declare it differently: a@1 enum/highestPriority (low, high); b@1 string/highestPriority',
+          [],
         ],
         [
           'b',
-          'OUTPUT_MISMATCH',
-          'rules feeding output risk declare it differently: a@1 enum/highestPriority (low, high); b@1 string/highestPriority',
+          'ERROR',
+          'OUTPUT_MISMATCH: rules feeding output risk declare it differently: a@1 enum/highestPriority (low, high); b@1 string/highestPriority',
+          [],
         ],
       ]);
     });
@@ -565,10 +573,12 @@ describe('PPEEngine', () => {
         new ValueModel('b', { type: 'boolean', combine: 'all' }, { a: true }),
       ]);
       const result = await engine.evaluate([makeRule({ id: 'a', model: 'b' })], makeInput());
-      expect(result.value).toBe(0);
-      expect(result.skippedRules.map((s) => [s.rule.id, s.reason])).toEqual([
-        ['a', 'OUTPUT_MISMATCH'],
-      ]);
+      expect(result.value).toBeUndefined();
+      expect(result.outputs['value']).toMatchObject({ status: 'undetermined', pending: ['a'] });
+      expect(result.outputs['value']).not.toHaveProperty('value');
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules.map((p) => [p.rule.id, p.reason])).toEqual([['a', 'ERROR']]);
+      expect(result.pendingRules[0]?.detail).toMatch(/^OUTPUT_MISMATCH: /);
     });
 
     it('reports the missing facts and the filter diagnostics', async () => {

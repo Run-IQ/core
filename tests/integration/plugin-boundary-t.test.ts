@@ -242,7 +242,10 @@ describe('T5, T6, T7: the views', () => {
       [makeRule({ id: 'vp', model: 'vp', params: { y: 0 } }), substitute],
       makeInput(),
     );
-    expect(result.skippedRules.find((s) => s.rule.id === 'vp')?.reason).toBe('MODEL_ERROR');
+    expect(result.skippedRules).toEqual([]);
+    const pending = result.pendingRules.find((s) => s.rule.id === 'vp');
+    expect(pending?.reason).toBe('ERROR');
+    expect(pending?.detail).toBe('MODEL_ERROR: after substitution by sub@1: wrote to its input: x');
   });
 
   it('T6: Object.freeze and preventExtensions on a view are not writes', async () => {
@@ -276,7 +279,9 @@ describe('T5, T6, T7: the views', () => {
     };
     const built = build([regModel('reg', proto)]);
     const result = await built.engine.evaluate([makeRule({ id: 'p', model: 'pro' })], makeInput());
-    expect(result.skippedRules[0]).toMatchObject({ reason: 'MODEL_ERROR' });
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]).toMatchObject({ reason: 'ERROR' });
+    expect(result.pendingRules[0]?.detail).toMatch(/^MODEL_ERROR: /);
   });
 
   it('T7: a model throwing a forged FrozenViewWriteError fails the evaluation', async () => {
@@ -392,7 +397,9 @@ describe('T14: a model output that cannot be copied excludes that rule', () => {
       [makeRule({ id: 'c', model: 'cyc', output: 'thing' })],
       makeInput(),
     );
-    expect(result.skippedRules[0]).toMatchObject({ reason: 'OUTPUT_MISMATCH' });
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]).toMatchObject({ reason: 'ERROR' });
+    expect(result.pendingRules[0]?.detail).toMatch(/^OUTPUT_MISMATCH: /);
   });
 });
 

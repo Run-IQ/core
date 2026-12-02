@@ -471,7 +471,7 @@ describe('N7: a rule a hook adds is validated like a source rule', () => {
     ]);
     await expectHookFailure(
       await failure(built),
-      'plugin h added rule extra@1: Invalid params for rule extra@1 (model flat): rate must be a number',
+      'plugin h added rule extra@1: INVALID_PARAMS: Invalid params for rule extra@1 (model flat): rate must be a number',
     );
   });
 });

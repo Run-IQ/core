@@ -260,8 +260,9 @@ describe('AE4: a refused write taints the call even when the plugin catches it',
       [makeRule({ id: 'c', model: 'catcher', params: { rate: 1 } })],
       makeInput(),
     );
-    expect(result.skippedRules[0]).toMatchObject({ reason: 'MODEL_ERROR' });
-    expect(result.skippedRules[0]?.detail).toContain('wrote to its input');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]).toMatchObject({ reason: 'ERROR' });
+    expect(result.pendingRules[0]?.detail).toMatch(/^MODEL_ERROR: wrote to its input: rate$/);
     expect(result.appliedRules).toEqual([]);
   });
 
@@ -271,7 +272,9 @@ describe('AE4: a refused write taints the call even when the plugin catches it',
       [makeRule({ id: 'v', model: 'vcatcher', params: { rate: 1 } })],
       makeInput(),
     );
-    expect(result.skippedRules[0]?.reason).toBe('MODEL_ERROR');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toMatch(/^MODEL_ERROR: wrote to its input: rate$/);
     expect(result.appliedRules).toEqual([]);
   });
 
@@ -623,8 +626,9 @@ describe('AG2: a write made while the engine reads the returned value, and caugh
       [makeRule({ id: 'g', model: 'getterwriter', params: { rate: 1 } })],
       makeInput(),
     );
-    expect(result.skippedRules[0]).toMatchObject({ reason: 'MODEL_ERROR' });
-    expect(result.skippedRules[0]?.detail).toContain('wrote to its input');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]).toMatchObject({ reason: 'ERROR' });
+    expect(result.pendingRules[0]?.detail).toMatch(/^MODEL_ERROR: wrote to its input: rate$/);
     expect(result.appliedRules).toEqual([]);
   });
 
@@ -649,7 +653,9 @@ describe('AG2: a write made while the engine reads the returned value, and caugh
       [makeRule({ id: 't', model: 'tainted', params: { rate: 1 } })],
       makeInput(),
     );
-    expect(result.skippedRules[0]).toMatchObject({ reason: 'MODEL_ERROR' });
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]).toMatchObject({ reason: 'ERROR' });
+    expect(result.pendingRules[0]?.detail).toMatch(/^MODEL_ERROR: /);
     expect(reads).toBe(0);
   });
 
@@ -721,8 +727,9 @@ describe('AG2: a write made while the engine reads the returned value, and caugh
       [makeRule({ id: 's', model: 'slowcatcher', params: { rate: 1 } })],
       makeInput(),
     );
-    expect(result.skippedRules[0]?.reason).toBe('MODEL_ERROR');
-    expect(result.skippedRules[0]?.detail).toContain('wrote to its input');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toMatch(/^MODEL_ERROR: wrote to its input: rate$/);
   });
 });
 

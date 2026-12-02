@@ -416,10 +416,12 @@ describe('ExceptionProcessor', () => {
         ['W', 'INHIBITED', 'inhibited by K@1'],
         ['W2', 'INHIBITED', 'inhibited by T@1'],
         ['K', 'SHORT_CIRCUITED', 'output value short-circuited by SC@1'],
+      ]);
+      expect(result.pending.map((x) => [x.rule.id, x.reason, x.detail])).toEqual([
         [
           'T',
-          'INVALID_PARAMS',
-          'after substitution by S@1: rate must be a number; see the model docs',
+          'ERROR',
+          'INVALID_PARAMS: after substitution by S@1: rate must be a number; see the model docs',
         ],
       ]);
       expect(result.applied).toEqual([
@@ -492,13 +494,16 @@ describe('ExceptionProcessor', () => {
       const result = processor.apply([t, s], 'throw');
 
       expect(result.rules).toEqual([]);
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule: t,
           proofDetail:
             'INVALID_PARAMS: model rate refused the params of T@1 after substitution by S@1',
-          reason: 'INVALID_PARAMS',
-          detail: 'after substitution by S@1: rate must be a number; see the model docs',
+          reason: 'ERROR',
+          detail:
+            'INVALID_PARAMS: after substitution by S@1: rate must be a number; see the model docs',
+          missing: [],
         },
       ]);
       expect(result.applied).toEqual([
@@ -511,13 +516,16 @@ describe('ExceptionProcessor', () => {
       const a = carrier('A', 9000, [substitute(['T'], { extra: 1 })]);
       const b = carrier('B', 5000, [substitute(['T'], { rate: 'x' })]);
       const result = processor.apply([t, a, b], 'throw');
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule: t,
           proofDetail:
             'INVALID_PARAMS: model rate refused the params of T@1 after substitution by B@1, A@1',
-          reason: 'INVALID_PARAMS',
-          detail: 'after substitution by B@1, A@1: rate must be a number; see the model docs',
+          reason: 'ERROR',
+          detail:
+            'INVALID_PARAMS: after substitution by B@1, A@1: rate must be a number; see the model docs',
+          missing: [],
         },
       ]);
     });
@@ -868,14 +876,16 @@ describe('ExceptionProcessor', () => {
       const result = processor.apply([sc, r1, v], 'throw');
       expect(result.rules).toEqual([r1, v]);
       expect(result.shortCircuits.size).toBe(0);
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule: sc,
           proofDetail:
-            'OUTPUT_MISMATCH: SC@1 declares an exception output that differs from the rules it targets',
-          reason: 'OUTPUT_MISMATCH',
+            'OUTPUT_MISMATCH: short-circuit of SC@1 on output riskLevel does not match its declaration',
+          reason: 'ERROR',
           detail:
-            'shortCircuit of SC@1 on output riskLevel: value "medium" does not match type enum (low, high)',
+            'OUTPUT_MISMATCH: short-circuit of SC@1 on output riskLevel: value "medium" does not match type enum (low, high)',
+          missing: [],
         },
       ]);
       expect(result.applied).toEqual([]);
@@ -883,17 +893,22 @@ describe('ExceptionProcessor', () => {
 
     it('checks a short-circuit of value without rules against the default declaration', () => {
       const bad = carrier('SC', 9000, [{ kind: 'shortCircuit', output: 'value', value: 'x' }]);
-      expect(processor.apply([bad], 'throw').skipped).toEqual([
+      const refused = processor.apply([bad], 'throw');
+      expect(refused.skipped).toEqual([]);
+      expect(refused.pending).toEqual([
         {
           rule: bad,
           proofDetail:
-            'OUTPUT_MISMATCH: SC@1 declares an exception output that differs from the rules it targets',
-          reason: 'OUTPUT_MISMATCH',
-          detail: 'shortCircuit of SC@1 on output value: value "x" does not match type number',
+            'OUTPUT_MISMATCH: short-circuit of SC@1 on output value does not match its declaration',
+          reason: 'ERROR',
+          detail:
+            'OUTPUT_MISMATCH: short-circuit of SC@1 on output value: value "x" does not match type number',
+          missing: [],
         },
       ]);
       const good = carrier('SC', 9000, [{ kind: 'shortCircuit', output: 'value', value: 12 }]);
       expect(processor.apply([good], 'throw').skipped).toEqual([]);
+      expect(processor.apply([good], 'throw').pending).toEqual([]);
     });
 
     it('skips the carrier with OUTPUT_MISMATCH on an output no rule in play declares', () => {
@@ -901,13 +916,16 @@ describe('ExceptionProcessor', () => {
         { kind: 'shortCircuit', output: 'flags', value: { any: ['thing'] } },
       ]);
       const result = processor.apply([sc], 'throw');
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule: sc,
           proofDetail:
-            'OUTPUT_MISMATCH: SC@1 declares an exception output that differs from the rules it targets',
-          reason: 'OUTPUT_MISMATCH',
-          detail: 'shortCircuit of SC@1 on output flags: no rule in play declares output flags',
+            'OUTPUT_MISMATCH: short-circuit of SC@1 on output flags does not match its declaration',
+          reason: 'ERROR',
+          detail:
+            'OUTPUT_MISMATCH: short-circuit of SC@1 on output flags: no rule in play declares flags',
+          missing: [],
         },
       ]);
       expect(result.shortCircuits.size).toBe(0);
@@ -921,14 +939,16 @@ describe('ExceptionProcessor', () => {
       const r1 = risk('R1');
       const n1 = makeRule({ id: 'N1', model: 'm', output: 'riskLevel' });
       const result = processor.apply([n1, sc, r1], 'throw');
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule: sc,
           proofDetail:
-            'OUTPUT_MISMATCH: SC@1 declares an exception output that differs from the rules it targets',
-          reason: 'OUTPUT_MISMATCH',
+            'OUTPUT_MISMATCH: short-circuit of SC@1 on output riskLevel does not match its declaration',
+          reason: 'ERROR',
           detail:
-            'shortCircuit of SC@1 on output riskLevel: the rules feeding it declare it differently (enum/highestPriority (low, high), number/sum)',
+            'OUTPUT_MISMATCH: short-circuit of SC@1 on output riskLevel: rules in play declare riskLevel differently: enum/highestPriority (low, high), number/sum',
+          missing: [],
         },
       ]);
       expect(result.rules).toEqual([n1, r1]);
@@ -1011,13 +1031,15 @@ describe('ExceptionProcessor short-circuits on decimal outputs (R38)', () => {
       const result = processor.apply([sc, amount], 'throw');
       expect(result.shortCircuits.size).toBe(0);
       expect(result.rules).toEqual([amount]);
-      expect(result.skipped).toEqual([
+      expect(result.skipped).toEqual([]);
+      expect(result.pending).toEqual([
         {
           rule: sc,
           proofDetail:
-            'OUTPUT_MISMATCH: SC@1 declares an exception output that differs from the rules it targets',
-          reason: 'OUTPUT_MISMATCH',
-          detail: `shortCircuit of SC@1 on output amount: value ${written} ${expected}`,
+            'OUTPUT_MISMATCH: short-circuit of SC@1 on output amount does not match its declaration',
+          reason: 'ERROR',
+          detail: `OUTPUT_MISMATCH: short-circuit of SC@1 on output amount: value ${written} ${expected}`,
+          missing: [],
         },
       ]);
     }

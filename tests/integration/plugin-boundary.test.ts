@@ -178,10 +178,11 @@ describe('R2: the dates of a rule cannot be moved by a model or a hook', () => {
       makeInput({ meta: { tenantId: 't', effectiveDate: new Date('2024-06-01T00:00:00Z') } }),
     );
     expect(result.appliedRules.map((r) => r.id)).toEqual(['ok']);
-    const skip = result.skippedRules.find((s) => s.rule.id === 'm');
+    expect(result.skippedRules).toEqual([]);
+    const skip = result.pendingRules.find((s) => s.rule.id === 'm');
     expect(skip).toMatchObject({
-      reason: 'MODEL_ERROR',
-      detail: 'wrote to its input: effectiveFrom',
+      reason: 'ERROR',
+      detail: 'MODEL_ERROR: wrote to its input: effectiveFrom',
     });
     expect(skip?.rule.effectiveFrom).toBe('2024-01-01T00:00:00.000Z');
   });
@@ -540,9 +541,10 @@ describe("R12: a model that writes into its arguments is that rule's error", () 
       makeInput(),
     );
     expect(result.appliedRules.map((r) => r.id)).toEqual(['ok']);
-    const skip = result.skippedRules.find((s) => s.rule.id === 'w');
-    expect(skip?.reason).toBe('MODEL_ERROR');
-    expect(skip?.detail).toMatch(/^wrote to its input: /);
+    expect(result.skippedRules).toEqual([]);
+    const pending = result.pendingRules.find((s) => s.rule.id === 'w');
+    expect(pending?.reason).toBe('ERROR');
+    expect(pending?.detail).toMatch(/^MODEL_ERROR: wrote to its input: /);
   });
 });
 

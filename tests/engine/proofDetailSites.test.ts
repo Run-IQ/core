@@ -46,9 +46,11 @@ describe('proofDetail of a model that breaks its contract (execution)', () => {
         return 1;
       },
     });
-    expect(result.skipped).toHaveLength(1);
-    expect(result.skipped[0]?.reason).toBe('MODEL_ERROR');
-    expect(result.skipped[0]?.proofDetail).toBe('MODEL_ERROR: model w of r@1 wrote to its input');
+    expect(result.skipped).toHaveLength(0);
+    expect(result.pending).toHaveLength(1);
+    expect(result.pending[0]?.reason).toBe('ERROR');
+    expect(result.pending[0]?.detail).toMatch(/^MODEL_ERROR: wrote to its input: /);
+    expect(result.pending[0]?.proofDetail).toBe('MODEL_ERROR: model w of r@1 wrote to its input');
   });
 
   it('an output past a size limit names the limit', () => {
@@ -63,11 +65,13 @@ describe('proofDetail of a model that breaks its contract (execution)', () => {
       } as unknown as CalculationModel,
       { ...DEFAULT_LIMITS, maxRuleLeaves: 10 },
     );
-    expect(result.skipped[0]?.reason).toBe('MODEL_ERROR');
-    expect(result.skipped[0]?.proofDetail).toBe(
+    expect(result.skipped).toHaveLength(0);
+    expect(result.pending[0]?.reason).toBe('ERROR');
+    expect(result.pending[0]?.detail).toMatch(/^MODEL_ERROR: /);
+    expect(result.pending[0]?.proofDetail).toBe(
       'MODEL_ERROR: model big of r@1 returned an output past maxRuleLeaves',
     );
-    expect(result.skipped[0]?.proofDetail).not.toContain(SECRET);
+    expect(result.pending[0]?.proofDetail).not.toContain(SECRET);
   });
 });
 
@@ -86,7 +90,8 @@ describe('proofDetail of validateParams at validation', () => {
       validateParams: (): ValidationResult => ({ valid: false, errors: [SECRET] }),
       calculate: () => 0,
     });
-    expect(result.invalid[0]?.proofDetail).toBe(
+    expect(result.paramsFaults.get('r@1')?.cause).toBe('INVALID_PARAMS');
+    expect(result.paramsFaults.get('r@1')?.proofDetail).toBe(
       'INVALID_PARAMS: model amount refused the params of r@1',
     );
   });
@@ -98,8 +103,8 @@ describe('proofDetail of validateParams at validation', () => {
       validateParams: () => ({ valid: 'yes', errors: [SECRET] }) as never,
       calculate: () => 0,
     });
-    expect(result.invalid[0]?.reason).toBe('MODEL_ERROR');
-    expect(result.invalid[0]?.proofDetail).toBe(
+    expect(result.paramsFaults.get('r@1')?.cause).toBe('MODEL_ERROR');
+    expect(result.paramsFaults.get('r@1')?.proofDetail).toBe(
       'MODEL_ERROR: model amount of r@1 broke its contract in validateParams',
     );
   });

@@ -312,8 +312,10 @@ describe('AB6: the text the record holds is well-formed', () => {
       [makeRule({ id: 'e', model: 'evil' })],
       makeInput(),
     );
-    expect(result.skippedRules[0]?.reason).toBe('MODEL_ERROR');
-    expect(result.skippedRules[0]?.detail).toContain('lone surrogate');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toMatch(/^MODEL_ERROR: /);
+    expect(result.pendingRules[0]?.detail).toContain('lone surrogate');
   });
 });
 

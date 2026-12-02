@@ -455,7 +455,9 @@ describe('V5: a refused write is only the one a view of this call threw', () => 
       [makeRule({ id: 'r', model: 'ret', params: { rate: 1 } })],
       makeInput(),
     );
-    expect(result.skippedRules[0]).toMatchObject({ reason: 'MODEL_ERROR' });
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]).toMatchObject({ reason: 'ERROR' });
+    expect(result.pendingRules[0]?.detail).toBe('MODEL_ERROR: wrote to its input: rate');
   });
 });
 
@@ -611,7 +613,9 @@ describe('V8: what a model returns is judged by what went wrong', () => {
       [makeRule({ id: 'w', model: 'wget', params: { rate: 1 } })],
       makeInput(),
     );
-    expect(result.skippedRules[0]).toMatchObject({ reason: 'MODEL_ERROR' });
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]).toMatchObject({ reason: 'ERROR' });
+    expect(result.pendingRules[0]?.detail).toBe('MODEL_ERROR: wrote to its input: rate');
   });
 
   it('W9: an output past maxRuleLeaves is refused for that rule, naming the bound', async () => {
@@ -621,8 +625,10 @@ describe('V8: what a model returns is judged by what went wrong', () => {
     }));
     const built = build([regModel('m', model)], { limits: { maxRuleLeaves: 20 } });
     const result = await built.engine.evaluate([makeRule({ id: 'b', model: 'big' })], makeInput());
-    expect(result.skippedRules[0]?.reason).toBe('MODEL_ERROR');
-    expect(result.skippedRules[0]?.detail).toContain('maxRuleLeaves');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toMatch(/^MODEL_ERROR: /);
+    expect(result.pendingRules[0]?.detail).toContain('maxRuleLeaves');
   });
 });
 
@@ -643,8 +649,9 @@ describe('V9: the closed view refuses a new key as every other write', () => {
       [makeRule({ id: 'c', model: 'clo', params: { rate: 1 } })],
       makeInput(),
     );
-    expect(result.skippedRules[0]).toMatchObject({ reason: 'MODEL_ERROR' });
-    expect(result.skippedRules[0]?.detail).toContain('newkey');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]).toMatchObject({ reason: 'ERROR' });
+    expect(result.pendingRules[0]?.detail).toBe('MODEL_ERROR: wrote to its input: newkey');
   });
 });
 

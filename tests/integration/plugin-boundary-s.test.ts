@@ -441,7 +441,10 @@ describe('S5: writes are trapped and classified by class, never by message', () 
       makeInput(),
     );
     expect(result.appliedRules.map((r) => r.id)).toEqual(['ok']);
-    expect(result.skippedRules.find((s) => s.rule.id === 'w')?.reason).toBe('MODEL_ERROR');
+    expect(result.skippedRules).toEqual([]);
+    const pending = result.pendingRules.find((s) => s.rule.id === 'w');
+    expect(pending?.reason).toBe('ERROR');
+    expect(pending?.detail).toBe('MODEL_ERROR: wrote to its input: rate');
   });
 
   it("E4: a TypeError of the model's own, with a write-like message, fails the evaluation", async () => {
@@ -894,9 +897,10 @@ describe('the rest of the survivors of the fourth review', () => {
       [makeRule({ id: 'del', model: 'del' }), makeRule({ id: 'def', model: 'def' })],
       makeInput(),
     );
-    expect(result.skippedRules.map((s) => [s.rule.id, s.reason, s.detail])).toEqual([
-      ['def', 'MODEL_ERROR', 'wrote to its input: x'],
-      ['del', 'MODEL_ERROR', 'wrote to its input: priority'],
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules.map((s) => [s.rule.id, s.reason, s.detail])).toEqual([
+      ['def', 'ERROR', 'MODEL_ERROR: wrote to its input: x'],
+      ['del', 'ERROR', 'MODEL_ERROR: wrote to its input: priority'],
     ]);
   });
 
