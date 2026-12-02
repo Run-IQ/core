@@ -305,7 +305,10 @@ describe('AE4: a refused write taints the call even when the plugin catches it',
       [makeRule({ id: 'd', model: 'm', condition: { dsl: 'dcatch', value: { a: 1 } } })],
       makeInput(),
     );
-    expect(result.skippedRules[0]?.reason).toBe('DSL_ERROR');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
+    expect(result.pendingRules[0]?.proofDetail).toBe('DSL_ERROR: condition of d@1 wrote to its input');
   });
 });
 
@@ -573,8 +576,11 @@ describe('B33, MC9: a stolen engine error and a forged internal fault, at every 
         [makeRule({ id: 'c', model: 'one', condition: { dsl: 'thrower', value: {} } })],
         makeInput(),
       );
-      expect(result.skippedRules[0]?.reason).toBe('DSL_ERROR');
-      expect((result.skippedRules[0]?.detail ?? '').length).toBeLessThan(1300);
+      expect(result.skippedRules).toEqual([]);
+      expect(result.pendingRules[0]?.reason).toBe('ERROR');
+      expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
+      expect((result.pendingRules[0]?.detail ?? '').length).toBeLessThan(1300);
+      expect(result.pendingRules[0]?.proofDetail).toBe('DSL_ERROR: condition of c@1 threw');
     });
   }
 
@@ -668,7 +674,10 @@ describe('AG2: a write made while the engine reads the returned value, and caugh
       [makeRule({ id: 'd', model: 'm', condition: { dsl: 'trapwriter', value: { a: 1 } } })],
       makeInput(),
     );
-    expect(result.skippedRules[0]?.reason).toBe('DSL_ERROR');
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
+    expect(result.pendingRules[0]?.proofDetail).toBe('DSL_ERROR: condition of d@1 XX');
     expect(result.appliedRules).toEqual([]);
   });
 

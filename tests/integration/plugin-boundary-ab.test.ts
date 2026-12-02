@@ -248,9 +248,13 @@ describe('AB6: the text the record holds is well-formed', () => {
       ],
       makeInput(),
     );
-    const detail = result.skippedRules[0]?.detail ?? '';
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    const detail = result.pendingRules[0]?.detail ?? '';
+    expect(detail.startsWith('DSL_ERROR: ')).toBe(true);
     expect(hasLoneSurrogate(detail)).toBe(false);
     expect(detail).toContain('[clipped]');
+    expect(result.pendingRules[0]?.proofDetail).toBe('DSL_ERROR: condition of p@1 threw');
   });
 
   it('a name cut at 128 characters is well-formed', async () => {

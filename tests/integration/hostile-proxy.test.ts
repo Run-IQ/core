@@ -314,17 +314,43 @@ describe('a plugin made only of Proxies, in every role', () => {
     });
   }
 
-  for (const callback of ['dslEvaluate', 'dslListVariables'] as const) {
-    it(`survives ${callback} throwing: the rule is excluded or a problem is named`, async () => {
+  for (const callback of ['dslEvaluate', 'dslEvaluateTruth', 'dslListVariables'] as const) {
+    it(`survives ${callback} throwing: the rule is pending or a problem is named`, async () => {
       const f = fixture({ [callback]: 'throw' });
       const result = await engineOf(f).evaluate(f.rules, makeInput());
-      if (callback === 'dslEvaluate') {
-        expect(result.skippedRules.map((skip) => skip.reason)).toContain('DSL_ERROR');
+      if (callback !== 'dslListVariables') {
+        const id = callback === 'dslEvaluate' ? 'hostile' : 'truth';
+        expect(result.skippedRules).toEqual([]);
+        expect(result.pendingRules.map((p) => [p.rule.id, p.reason])).toEqual([[id, 'ERROR']]);
+        expect(result.pendingRules[0]?.detail).toMatch(/^DSL_ERROR: /);
+        expect(result.pendingRules[0]?.proofDetail).toBe(`DSL_ERROR: condition of ${id}@1 threw`);
       } else {
         expect(result.diagnostics.map((d) => d.message).join(' ')).toContain('failed');
       }
     });
   }
+
+  it('makes a Proxy verdict a pending non-boolean, with no access outside the port', async () => {
+    const f = fixture();
+    const proxied: DSLEvaluator = {
+      ...f.dsl,
+      evaluate: () => hostile({ yes: true }, 'dsl.verdict') as never,
+    };
+    const result = await new PPEEngine({
+      plugins: [hostile(f.plugin, 'plugin')],
+      dsls: [hostile(proxied, 'dsl'), hostile(f.truthDsl, 'dsl')],
+      strict: false,
+    }).evaluate(f.rules, makeInput());
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules.map((p) => [p.rule.id, p.reason, p.detail, p.proofDetail])).toEqual([
+      [
+        'hostile',
+        'ERROR',
+        'DSL_ERROR: condition returned a non-boolean (object)',
+        'DSL_ERROR: condition of hostile@1 returned a non-boolean (object)',
+      ],
+    ]);
+  });
 
   it('has onError throwing a hostile error swallowed, the evaluation own error reaching the caller', async () => {
     const error = await outcomeOf(fixture({ beforeEvaluate: 'throw', onError: 'throw' }));

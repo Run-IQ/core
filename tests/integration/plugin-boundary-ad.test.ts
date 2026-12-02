@@ -340,8 +340,12 @@ describe('AD2, B69: a DSL text that reaches a skip detail is clipped, on both pa
   const run = async (verdict: () => unknown): Promise<string> => {
     const dsl: DSLEvaluator = { dsl: 'v', version: '1.0.0', evaluate: verdict as never };
     const result = await build([], {}, [dsl]).evaluate([ruleWith('v')], makeInput());
-    expect(result.skippedRules[0]?.reason).toBe('DSL_ERROR');
-    return result.skippedRules[0]?.detail ?? '';
+    expect(result.skippedRules).toEqual([]);
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    const detail = result.pendingRules[0]?.detail ?? '';
+    // The cause comes first; the DSL text after it is clipped as before.
+    expect(detail.startsWith('DSL_ERROR: ')).toBe(true);
+    return detail.slice('DSL_ERROR: '.length);
   };
 
   it('a thrown message of 10 000 characters (the R29 path)', async () => {
