@@ -8,7 +8,7 @@ export interface Expression {
 
 /**
  * A rule ready for evaluation: the `ExecutableRule` of `@run-iq/spec` (named fields, `Date`
- * bounds, `checksum`, and plugin extension fields at the top level, which enter the checksum).
+ * bounds, `checksum`, and plugin extension fields under `extensions`, which enter the checksum).
  * A plugin narrows it by extension, e.g. `interface FiscalRule extends Rule { params: ... }`.
  *
  * **Dates.** The engine holds no `Date`: `effectiveFrom`, `effectiveUntil` and every date in
@@ -30,5 +30,4 @@ export interface Rule extends Omit<
   readonly dominanceGroup?: string | undefined;
   /** Absent means no dimension, like `{}`. */
   readonly dimensions?: ExecutableRuleBase['dimensions'] | undefined;
-  readonly [extension: string]: unknown;
 }

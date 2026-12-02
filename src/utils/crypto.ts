@@ -12,8 +12,8 @@ export function hashParams(params: unknown): string {
 
 /**
  * Checksum of a rule: `computeRuleChecksum` of `@run-iq/spec`, i.e. sha256 of the canonical
- * form of the normalized definition. Dates are normalized first (`Date`, `YYYY-MM-DD` and an
- * ISO date-time with a zone give the same checksum), tags are sorted and deduplicated, a
+ * form of the normalized definition. Dates are normalized first (`Date` values must be genuine
+ * spec Dates, and `YYYY-MM-DD` and an ISO date-time with a zone give the same checksum), tags are sorted and deduplicated, a
  * top-level `null` counts as absent, and the `checksum` field itself is ignored. Every other
  * field, plugin extensions included, enters the hash.
  *
