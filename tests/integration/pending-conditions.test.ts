@@ -169,7 +169,7 @@ describe('R14, R15, R16, R17: validation faults', () => {
 
   it.each(['Skip', 'warn'])('R14: onChecksumMismatch %s is refused at construction', (value) => {
     expect(() => engine([], { onChecksumMismatch: value as never })).toThrow(
-      /onChecksumMismatch must be 'throw' or 'skip'/,
+      /onChecksumMismatch: must be one of throw, skip/,
     );
   });
 
@@ -182,9 +182,9 @@ describe('R14, R15, R16, R17: validation faults', () => {
           version: '1.0.0',
           onInit: (c: { modelRegistry: { register(m: StubModel): void } }) =>
             c.modelRegistry.register(new StubModel('m', 5)),
-          beforeEvaluate: (_input: unknown, rules: ReadonlyArray<{ id: string }>) => {
+          beforeEvaluate: (input: unknown, rules: ReadonlyArray<{ id: string }>) => {
             seen = rules.map((r) => r.id);
-            return undefined;
+            return { rules, input };
           },
         } as never,
       ],
@@ -208,7 +208,8 @@ describe('R14, R15, R16, R17: validation faults', () => {
   });
 
   it('R16: an invalid date is a ValidationError in throw mode and INVALID_RULE in skip mode', async () => {
-    const rule = makeRule({ id: 'R1', model: 'm', effectiveFrom: new Date(NaN) });
+    // makeRule seals a checksum, which refuses an invalid date: corrupt the rule afterwards.
+    const rule = { ...makeRule({ id: 'R1', model: 'm' }), effectiveFrom: new Date(NaN) };
     const thrown = await engine([])
       .evaluate([rule], makeInput())
       .catch((x: unknown) => x);
@@ -227,7 +228,7 @@ describe('R14, R15, R16, R17: validation faults', () => {
   });
 
   it.each([5, 'a.b'])('R17: an unreadable output %j is refused in both modes', async (output) => {
-    const rule = makeRule({ id: 'R1', model: 'm', output: output as never });
+    const rule = { ...makeRule({ id: 'R1', model: 'm' }), output: output as never };
     for (const mode of ['throw', 'skip'] as const) {
       const error = await engine([], { onChecksumMismatch: mode })
         .evaluate([rule], makeInput())

@@ -171,7 +171,7 @@ export class PPEEngine {
 
       this.#sandbox = new PluginSandbox(config.timeout.hook ?? 500, config.timeout.dsl ?? 100);
 
-      this.#onChecksumMismatch = config.onChecksumMismatch ?? 'skip';
+      this.#onChecksumMismatch = config.onChecksumMismatch ?? 'throw';
       this.#dominanceResolver = new DominanceResolver();
 
       this.#snapshotManager = new SnapshotManager(
@@ -497,6 +497,7 @@ export class PPEEngine {
     this.#assertRecordRoom(sourceCopies, prepared.chars, 0, 0);
     const initialValidation = ruleValidator.validate(sourceCopies);
     allSkipped.push(...initialValidation.invalid);
+    allPending.push(...initialValidation.pending);
 
     // The ledger of the given rules: held by the engine alone, from here on. Hooks get views of
     // it and what they return is checked against it; a label refused here cannot come back.
