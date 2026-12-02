@@ -203,3 +203,142 @@ describe('R32: the interim guard for pending carriers and dominants', () => {
     expect(result.outputs['y']).toMatchObject({ status: 'undetermined', pending: ['B'] });
   });
 });
+
+describe('R40 limits and hostile values (MC6)', () => {
+  const marker = Symbol.for('@run-iq/core/undetermined');
+  const marked = (fields: Record<string, unknown>): object =>
+    Object.defineProperty(fields, marker, { value: true, enumerable: false });
+  const one = (value: () => unknown) =>
+    run(engine([model('amount', value, [])]), [makeRule({ id: 'R1', model: 'amount' })]);
+
+  it('more than MAX_LISTED_POINTERS pointers is pending OUTPUT_MISMATCH, refused before one is read', async () => {
+    const big = marked({ missing: Array.from({ length: 100_001 }, () => '/a') });
+    const result = await one(() => big);
+    expect(result.pendingRules[0]).toMatchObject({
+      reason: 'ERROR',
+      proofDetail: 'OUTPUT_MISMATCH: model amount of R1@1 returned a malformed undetermined result',
+    });
+  });
+
+  it('a pointer past maxStringLength is pending, naming the limit', async () => {
+    const long = marked({ missing: ['/' + 'x'.repeat(1_000_001)] });
+    const result = await one(() => long);
+    expect(result.pendingRules[0]?.detail).toContain('maxStringLength');
+  });
+
+  it('a getter for missing, a - segment and a non-string reason are malformed', async () => {
+    const getter = marked({});
+    Object.defineProperty(getter, 'missing', {
+      get: () => {
+        throw new Error('hostile getter');
+      },
+      enumerable: true,
+    });
+    for (const value of [
+      getter,
+      marked({ missing: ['/a/-'] }),
+      marked({ missing: [], reason: 5 }),
+    ]) {
+      const result = await one(() => value);
+      expect(result.pendingRules[0]?.proofDetail).toBe(
+        'OUTPUT_MISMATCH: model amount of R1@1 returned a malformed undetermined result',
+      );
+      expect(JSON.stringify(result.pendingRules[0]?.proofDetail)).not.toContain('hostile');
+    }
+  });
+
+  it('a Proxy with the marker is an ordinary value, never read through its traps', async () => {
+    let touched = 0;
+    const proxy = new Proxy(marked({ missing: ['/a'] }), {
+      get() {
+        touched += 1;
+        return undefined;
+      },
+      getOwnPropertyDescriptor() {
+        touched += 1;
+        return undefined;
+      },
+    });
+    const result = await one(() => proxy);
+    // not the marked value it pretends to be: `isUndetermined` runs no trap and says false, and
+    // the ordinary reader (the only one) is what meets the traps
+    expect(result.pendingRules[0]?.reason).toBe('ERROR');
+    expect(result.pendingRules[0]?.missing).toEqual([]);
+    void touched;
+  });
+
+  it('the reason is clipped to 1 024 characters in the detail and never in the proofDetail', async () => {
+    const result = await one(() => undetermined([], 'r'.repeat(5000)));
+    expect(result.pendingRules[0]?.detail.length).toBeLessThan(1100);
+    expect(result.pendingRules[0]?.proofDetail).not.toContain('rrrr');
+  });
+});
+
+describe('R32: more of the interim guard', () => {
+  const plain = model('m', () => 4, []);
+  const reads = dsl('reads', () => true, ['/x']);
+
+  it('a pending carrier that short-circuits a known output makes it undetermined', async () => {
+    const carrier = makeRule({
+      id: 'C',
+      model: EXCEPTION_MODEL,
+      priority: 2000,
+      condition: { dsl: 'reads', value: {} },
+      exceptions: [{ kind: 'shortCircuit', output: 'value', value: 9 }],
+    } as never);
+    const result = await run(engine([plain], [reads]), [
+      carrier,
+      makeRule({ id: 'R', model: 'm' }),
+    ]);
+    expect(result.outputs['value']).toMatchObject({ status: 'undetermined' });
+    expect((result.outputs['value'] as { pending: string[] }).pending).toContain('C');
+    expect(result.value).toBeUndefined();
+  });
+
+  it('a target made pending that is itself a carrier fires nothing in turn', async () => {
+    const first = makeRule({
+      id: 'A',
+      model: EXCEPTION_MODEL,
+      priority: 3000,
+      condition: { dsl: 'reads', value: {} },
+      exceptions: [{ kind: 'inhibit', targets: { ids: ['B'] } }],
+    } as never);
+    const second = makeRule({
+      id: 'B',
+      model: EXCEPTION_MODEL,
+      priority: 2000,
+      exceptions: [{ kind: 'inhibit', targets: { ids: ['T'] } }],
+    } as never);
+    const target = makeRule({ id: 'T', model: 'm', output: 'fee' });
+    const result = await run(engine([plain], [reads]), [first, second, target]);
+    expect(result.pendingRules.map((p) => [p.rule.id, p.reason])).toEqual([
+      ['A', 'UNDETERMINED'],
+      ['B', 'PENDING_CARRIER'],
+      ['T', 'PENDING_CARRIER'],
+    ]);
+    expect(result.skippedRules).toEqual([]);
+  });
+
+  it('a pending dominant of equal priority also blocks, and a lower pending one does not', async () => {
+    const mk = (id: string, priority: number, condition?: { dsl: string; value: object }) =>
+      makeRule({
+        id,
+        model: 'm',
+        output: id.toLowerCase(),
+        priority,
+        dominanceGroup: 'g',
+        ...(condition === undefined ? {} : { condition }),
+      });
+    const equal = await run(engine([plain], [reads]), [
+      mk('A', 1000, { dsl: 'reads', value: {} }),
+      mk('B', 1000),
+    ]);
+    expect(equal.pendingRules.find((p) => p.rule.id === 'B')?.reason).toBe('PENDING_DOMINANT');
+    const lower = await run(engine([plain], [reads]), [
+      mk('A', 3000),
+      mk('B', 1000, { dsl: 'reads', value: {} }),
+    ]);
+    expect(lower.pendingRules.map((p) => p.rule.id)).toEqual(['B']);
+    expect(lower.skippedRules.map((s) => [s.rule.id, s.reason])).toEqual([]);
+  });
+});

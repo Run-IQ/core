@@ -84,8 +84,12 @@ describe('S2: a pending carrier feeds no output', () => {
       [carrier, makeRule({ id: 'R2', model: 'm', output: 'tax' })],
       makeInput(),
     );
-    expect(result.pendingRules.map((p) => p.rule.id)).toEqual(['C']);
-    expect(result.outputs['tax']).toMatchObject({ status: 'determined' });
+    // the carrier is pending and marks no output; what it would inhibit is pending too (R32)
+    expect(result.pendingRules.map((p) => [p.rule.id, p.reason])).toEqual([
+      ['C', 'ERROR'],
+      ['R2', 'PENDING_CARRIER'],
+    ]);
+    expect(result.outputs['tax']).toMatchObject({ status: 'undetermined', pending: ['R2'] });
     expect(result.outputs['value']).toMatchObject({ status: 'determined' });
   });
 

@@ -850,7 +850,7 @@ export const CROSSING_POINTS: Readonly<Record<PluginCallback, CrossingPoint>> = 
     called: true,
     contract: 'sync',
     reads:
-      'ExecutionPipeline: the output through readBounded against the one budget; a throw or a promise becomes an UnexpectedEngineError holding its text',
+      'ExecutionPipeline: a value for which isUndetermined holds is read first, once, through readUndetermined (R40: only missing and reason, bounded, against the one budget); any other output through readBounded against the one budget; a throw or a promise becomes an UnexpectedEngineError holding its text',
   },
   'CalculationModel.describeParams': { called: false, contract: 'none', reads: 'nothing calls it' },
   'CalculationModel.listVariables': {

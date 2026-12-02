@@ -1,3 +1,4 @@
+import type { DSLEvaluator } from '../../src/types/dsl.js';
 import { describe, it, expect } from 'vitest';
 import { PPEEngine } from '../../src/engine/PPEEngine.js';
 import { InputSanitizer } from '../../src/security/InputSanitizer.js';
@@ -49,6 +50,58 @@ describe('maxRules (100 000): the rules of one evaluation', () => {
     expect(error).toBeInstanceOf(EngineLimitError);
     expect(error).toMatchObject({ limit: 'maxRules', max: 100_000, actual: 100_001 });
   });
+});
+
+describe('maxRules (100 000) with three-valued DSLs, model reads and exact sums (MC9)', () => {
+  it('evaluates maxRules rules, each with an evaluateTruth condition and a model that declares its reads, in under 10 s', async () => {
+    const threeValued: DSLEvaluator = {
+      dsl: 't3',
+      version: '1.0.0',
+      capabilities: { exactDecimals: false, threeValued: true },
+      evaluate: () => {
+        throw new Error('never');
+      },
+      evaluateTruth: () => ({ value: true }),
+      listVariables: () => ['/amount'],
+    };
+    const declaring = Object.assign(new StubModel('m', 1), {
+      listVariables: () => ['/amount'] as string[],
+    });
+    const rules = Array.from({ length: DEFAULT_LIMITS.maxRules }, (_, i) =>
+      makeRule({ id: `r${i}`, model: 'm', condition: { dsl: 't3', value: 1 } }),
+    );
+    const engine = new PPEEngine({
+      plugins: [new StubPlugin('p', [declaring])],
+      dsls: [threeValued],
+      strict: false,
+      // a condition adds nodes to every rule: the default bound of the rule set is a little short
+      limits: { maxRuleSetNodes: 3_000_000 },
+    });
+    const start = performance.now();
+    const result = await engine.evaluate(rules, makeInput());
+    const elapsed = performance.now() - start;
+    expect(result.appliedRules).toHaveLength(DEFAULT_LIMITS.maxRules);
+    expect(result.value).toBe(DEFAULT_LIMITS.maxRules);
+    expect(result.readsUndeclared).toEqual([]);
+    expect(elapsed).toBeLessThan(10_000);
+  }, 120_000);
+
+  it('sums maxRules number contributions exactly into one output in under 10 s', async () => {
+    const rules = Array.from({ length: DEFAULT_LIMITS.maxRules }, (_, i) =>
+      makeRule({ id: `s${i}`, model: 'tenth', priority: i }),
+    );
+    const engine = new PPEEngine({
+      plugins: [new StubPlugin('p', [new StubModel('tenth', 0.1)])],
+      dsls: [],
+      strict: false,
+    });
+    const start = performance.now();
+    const result = await engine.evaluate(rules, makeInput());
+    const elapsed = performance.now() - start;
+    // exact: 100 000 times 0.1 is 10 000, not 9999.99999999...
+    expect(result.value).toBe(10_000);
+    expect(elapsed).toBeLessThan(10_000);
+  }, 120_000);
 });
 
 describe('maxInputLeaves (500 000): the nodes of the input tree', () => {

@@ -61,4 +61,68 @@ describe('R43: slow models and the pipeline deadline', () => {
     expect(result.value).toBe(5);
     expect(result.pendingRules).toEqual([]);
   });
+
+  const failing = async (parts: Record<string, unknown>, dsls: unknown[] = []) => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const adapter = new InMemorySnapshotAdapter();
+    const onError = vi.fn();
+    const quick: CalculationModel = {
+      name: 'quick',
+      version: '1.0.0',
+      validateParams: () => ({ valid: true }),
+      calculate: () => 5,
+      ...(parts['model'] as object | undefined),
+    };
+    const engine = new PPEEngine({
+      plugins: [
+        {
+          name: 'h',
+          version: '1.0.0',
+          onInit: (c: { modelRegistry: { register(m: unknown): void } }) =>
+            c.modelRegistry.register(quick),
+          onError,
+          ...(parts['hooks'] as object | undefined),
+        } as never,
+      ],
+      dsls: dsls as never,
+      strict: false,
+      timeout: { pipeline: 50 },
+      snapshot: adapter,
+    });
+    const error = await engine
+      .evaluate(
+        [makeRule({ id: 'R1', model: 'quick', ...(parts['rule'] as object | undefined) })],
+        makeInput(),
+      )
+      .catch((x: unknown) => x);
+    return { error, onError, saved: await adapter.exists('test-request-001') };
+  };
+  const slow = (): void => {
+    vi.advanceTimersByTime(60);
+  };
+
+  it.each([
+    [
+      'beforeEvaluate',
+      { hooks: { beforeEvaluate: (input: unknown, rules: unknown) => (slow(), { input, rules }) } },
+    ],
+    ['validateParams', { model: { validateParams: () => (slow(), { valid: true }) } }],
+    ['listVariables', { model: { listVariables: () => (slow(), []) } }],
+  ])('a slow %s past the deadline rejects PipelineTimeoutError', async (_name, parts) => {
+    const { error, onError, saved } = await failing(parts as Record<string, unknown>);
+    expect(error).toMatchObject({ name: 'PipelineTimeoutError' });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(saved).toBe(false);
+  });
+
+  it('a slow DSL past the deadline rejects PipelineTimeoutError, never a pending TIMEOUT', async () => {
+    const dsl = {
+      dsl: 'slow',
+      version: '1.0.0',
+      evaluate: () => (slow(), true),
+      listVariables: () => [],
+    };
+    const { error } = await failing({ rule: { condition: { dsl: 'slow', value: {} } } }, [dsl]);
+    expect(error).toMatchObject({ name: 'PipelineTimeoutError' });
+  });
 });

@@ -42,6 +42,7 @@ describe('readsOf', () => {
         '/$outputs/rgpd:profilage',
         '/$dates/effective',
       ],
+      modelPointers: [],
       outputs: ['risque', 'rgpd:profilage'],
       declared: true,
       problems: [],
@@ -116,7 +117,13 @@ describe('readsOf', () => {
       modelReading(['/m']),
     );
     expect(dslRead).not.toHaveBeenCalled();
-    expect(reads).toEqual({ pointers: ['/m'], outputs: [], declared: true, problems: [] });
+    expect(reads).toEqual({
+      pointers: ['/m'],
+      modelPointers: ['/m'],
+      outputs: [],
+      declared: true,
+      problems: [],
+    });
   });
 
   describe('what is not declared', () => {
@@ -124,6 +131,7 @@ describe('readsOf', () => {
       const dsl: DSLEvaluator = { dsl: 'test', version: '1.0.0', evaluate: () => true };
       expect(readsOf(withCondition, dsl, modelReading(['/m']))).toEqual({
         pointers: ['/m'],
+        modelPointers: ['/m'],
         outputs: [],
         declared: false,
         problems: [],
@@ -139,6 +147,7 @@ describe('readsOf', () => {
       };
       expect(readsOf(withCondition, dslReading(['/a']), model)).toEqual({
         pointers: ['/a'],
+        modelPointers: [],
         outputs: [],
         declared: false,
         problems: [],
@@ -160,6 +169,7 @@ describe('readsOf', () => {
       const reads = readsOf(withCondition, dslReading(['/ok', 'revenue.total']), modelReading([]));
       expect(reads).toEqual({
         pointers: ['/ok'],
+        modelPointers: [],
         outputs: [],
         declared: false,
         problems: [
@@ -200,6 +210,7 @@ describe('readsOf', () => {
       };
       expect(readsOf(withCondition, dsl, modelReading(['/m']))).toEqual({
         pointers: ['/m'],
+        modelPointers: ['/m'],
         outputs: [],
         declared: false,
         problems: [{ kind: 'failed', message: 'listVariables of test for R1@1 failed: boom' }],
