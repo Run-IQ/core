@@ -32,6 +32,8 @@ import { readsOf } from '../context/reads.js';
 import { normalizeMeta } from '../input/normalizeMeta.js';
 import type { NormalizedMeta } from '../input/normalizeMeta.js';
 import { handleThrown } from '../utils/reflect.js';
+import { findStratificationCycle } from './settlement.js';
+import { StratificationError } from '../errors/StratificationError.js';
 
 export interface FilterResult {
   readonly passed: readonly Rule[];
@@ -193,16 +195,30 @@ export class RuleFilter {
     const missing = new Set<string>();
     const diagnostics: Diagnostic[] = [];
 
+    const preconditions = new Map<Rule, Outcome | null>();
+    const eligible: Rule[] = [];
     for (const rule of rules) {
-      const outcome = await this.checkRule(
-        rule,
-        scope,
-        now,
-        missing,
-        diagnostics,
-        readsUndeclared,
-        modelReads,
-      );
+      const outcome = this.checkRulePreconditions(rule, scope, now);
+      preconditions.set(rule, outcome);
+      if (outcome === null) eligible.push(rule);
+    }
+    const cycle = findStratificationCycle(eligible);
+    if (cycle !== undefined) {
+      throw new StratificationError(cycle.map((rule) => ruleLabel(rule)));
+    }
+
+    for (const rule of rules) {
+      const precondition = preconditions.get(rule) as Outcome | null;
+      const outcome =
+        precondition ??
+        (await this.checkRuleCondition(
+          rule,
+          scope,
+          missing,
+          diagnostics,
+          readsUndeclared,
+          modelReads,
+        ));
       if (outcome === null) {
         passed.push(rule);
       } else if (isUndecided(outcome)) {
@@ -236,15 +252,7 @@ export class RuleFilter {
     };
   }
 
-  private async checkRule(
-    rule: Rule,
-    scope: Scope,
-    now: Date,
-    missing: Set<string>,
-    diagnostics: Diagnostic[],
-    readsUndeclared: Rule[],
-    modelReads: Map<string, readonly string[]>,
-  ): Promise<Outcome | null> {
+  private checkRulePreconditions(rule: Rule, scope: Scope, now: Date): Outcome | null {
     // 1. Date filter: half-open window [effectiveFrom, effectiveUntil)
     let active: boolean;
     try {
@@ -261,7 +269,6 @@ export class RuleFilter {
       return {
         reason: 'INACTIVE_DATE',
         detail: `window [${formatDate(rule.effectiveFrom)}, ${until}), evaluated at ${formatDate(now)}`,
-        // The rule's own bounds and the place of the date, never the date of the input.
         proofDetail: `window [${formatDate(rule.effectiveFrom)}, ${rule.effectiveUntil === null ? '∞' : formatDate(rule.effectiveUntil)}) does not contain /$dates/effective (UTC)`,
       };
     }
@@ -281,9 +288,7 @@ export class RuleFilter {
 
     // 3. Dimension filter, by spec's matchDimension
     const inputDimensions = scope.meta.dimensions;
-    // The gate is the canonical meta, the one that is recorded: an input decides by it alone.
     if (rule.dimensions !== undefined) {
-      // The civil date of the evaluation, in UTC: 9P refines it (the rule's reference date).
       const on = now.toISOString().slice(0, 10);
       for (const [key, spec] of Object.entries(rule.dimensions)) {
         const actual = Object.hasOwn(inputDimensions, key) ? inputDimensions[key] : undefined;
@@ -304,14 +309,10 @@ export class RuleFilter {
         } catch (error) {
           handleThrown(error);
           if (!isSpecError(error)) throw error;
-          // An input value spec cannot read is the input's fault: the evaluation is rejected
-          // with spec's error, unchanged. Anything else is the rule's (a spec or a referential
-          // it names): the rule is skipped, never counted as a mismatch.
           if (error.code === 'INVALID_INPUT') throw error;
           return invalidRule(rule, error, key);
         }
         if (match.result !== true) {
-          // An `unknown` membership excludes the rule: core's choice, 9Q decides it.
           const unknown = match.result === 'unknown' ? ` (unknown: ${match.why})` : '';
           return {
             reason: 'DIMENSION_MISMATCH',
@@ -321,7 +322,17 @@ export class RuleFilter {
         }
       }
     }
+    return null;
+  }
 
+  private async checkRuleCondition(
+    rule: Rule,
+    scope: Scope,
+    missing: Set<string>,
+    diagnostics: Diagnostic[],
+    readsUndeclared: Rule[],
+    modelReads: Map<string, readonly string[]>,
+  ): Promise<Outcome | null> {
     // 4. Reads and condition. The reads are asked once per rule that reaches this stage (D-39):
     // the condition's DSL and the rule's model.
     const evaluator =

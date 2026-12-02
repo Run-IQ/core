@@ -18,3 +18,4 @@ export { HookTimeoutError } from './HookTimeoutError.js';
 export { UnexpectedEngineError } from './UnexpectedEngineError.js';
 export { EngineConfigError } from './EngineConfigError.js';
 export { CallbackError } from './CallbackError.js';
+export { StratificationError } from './StratificationError.js';

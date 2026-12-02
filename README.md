@@ -132,6 +132,8 @@ Every rule of an evaluation ends in exactly one of three lists of the result:
 
 An absence or an error never becomes "no". A condition that reads an absent fact is `UNDETERMINED`, not false; a DSL that throws is `ERROR`, not false. The output a pending rule feeds is `undetermined`: it has `status: 'undetermined'`, no `value` key, and `pending` lists the ids of the pending rules that feed it, so `result.value` is `undefined` when the `value` output is undetermined. The causes of `ERROR` (spec's `ERROR_CAUSES`) are `DSL_ERROR`, `TIMEOUT`, `DSL_NOT_FOUND`, `INVALID_PARAMS`, `CHECKSUM_MISMATCH` (in `skip` mode), `INVALID_RULE`, `MODEL_ERROR` and `OUTPUT_MISMATCH`; `NOT_A_COLLECTION` is owned by 9R1, `INVALID_ORDER_VALUE` by 9R2, `TEMPORAL_OVERLAP` by 9S1, `INVALID_GROUP_VALUE` by 9S3, `TZDATA_UNKNOWN` by 9P and `FUEL_EXHAUSTED` by phase 3. A model's own throw fails the whole evaluation. `MODEL_ERROR` is for a model contract breach, such as a refused write, a per-value limit or a validation contract breach.
 
+Before the first DSL call, rules that pass integrity, date, tag and dimension checks are checked for a stratification cycle in their real exception selectors. A cycle refuses the evaluation with `StratificationError` (`code: 'STRATIFICATION'`, `kind: 'cycle'`, sorted rule labels and `outputs: []`). No DSL is called. The settlement module used for the 9M2 rules-in-force equations is pure and is not wired into evaluation yet.
+
 ```ts
 const result = await engine.evaluate(
   [

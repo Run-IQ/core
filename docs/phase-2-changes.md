@@ -101,3 +101,10 @@ The stages after the condition now follow the same rule: a fault of one rule mak
 - The interim guard (R32) is one level: a pending carrier makes the rules it would have changed pending, and a pending dominant (known before execution, or ended pending in execution) makes the rule below it pending, but nothing goes further. 9M2 replaces it wholesale.
 - A rule whose reads are not declared (`readsUndeclared`) is still `determined` in 9M1; 9O caps it.
 - `number` sums are spec's own `sumNumbers` (R42): one implementation with its verifier.
+
+## 9M2, sub-PR 1: settlement and stratification
+
+- `src/engine/settlement.ts` is a pure least-fixed-point implementation of F1 and F2. It accepts rules in play with their three-valued condition `c` and an optional set of failed computations, and returns each rule's state, winner or holder, `force`, `fire` and `effect`. It calls no plugin and reads no clock. Its dependency work list is independent of input order.
+- Evaluation does not use settlement in this sub-PR. `ExceptionProcessor` and `DominanceResolver` remain the deciding stages until 9M2 sub-PR 2.
+- F5 checks the same real selectors used by settlement before the first DSL call. A cycle raises the exported `StratificationError` and stops the evaluation with no DSL call.
+- F9 runs the independent reference and seeded oracle on 20,000 sets in the fast suite, including the F1 and F2 checks and order permutations. Short-circuit output checks, throw mode and proof records wait for sub-PR 2. Failed-computation propagation waits for sub-PR 3.

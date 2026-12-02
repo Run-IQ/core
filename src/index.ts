@@ -68,6 +68,7 @@ export {
   FrozenViewWriteError,
   EngineConfigError,
   CallbackError,
+  StratificationError,
 } from './errors/index.js';
 export {
   ModelRegistry,
