@@ -70,3 +70,15 @@ A fault of one rule makes that rule pending, never excluded and never false, and
 - `timeout.dsl` is validated as a positive finite number at construction (a whole number of milliseconds up to 2147483647, as the other timeouts), by `EngineConfigError`.
 - A fired exception carrier is in `appliedRules`, with no breakdown item and no trace step; a pending carrier feeds no output.
 - Still exclusions until sub-PR 3: params refused by a model (R18), and the execution stage faults (R33 to R39). The source check names those files.
+
+## 9M1, sub-PR 3: execution faults are pending
+
+The stages after the condition now follow the same rule: a fault of one rule makes that rule pending, and the output it feeds is undetermined.
+
+- Params a model refuses (`validateParams` false, or a contract breach) are an after-condition cause (R18): the rule stays valid and goes through the hooks unchanged; once its condition holds it is pending `INVALID_PARAMS` or `MODEL_ERROR` without `calculate` being called, and its exceptions still fire (R30). A false condition excludes it `CONDITION_FALSE`. A rule a hook adds is still refused at once, as a hook failure.
+- A substitution whose target has params that are not a plain object makes the target pending `INVALID_PARAMS` and lists it as affected (R31, M4); a merge the model refuses is pending too.
+- A carrier whose short-circuit names an output no rule in play declares, whose value the declaration refuses, or that the rules in play declare differently is pending `OUTPUT_MISMATCH` and fires none of its exceptions; the output is undetermined when its declaration is known (R33).
+- A model's write into its input or an output past a per-value bound is pending `MODEL_ERROR` (R34); a throw of `calculate` still fails the evaluation (R35).
+- A value that is not JSON, cannot be copied, or that the declaration refuses is pending `OUTPUT_MISMATCH` (R36); a model output with keys other than `value` and `detail` is pending (R37); a rule feeding `value` with a non-number declaration is pending and not computed (R38); candidates of one output with different declarations are all pending, not computed, and the output is undetermined with the first candidate's type and combine (R39).
+- `proofDetail` for these rows names the model, the rule and the limit or type, never a value or the model's words.
+- No deprecated exclusion reason is written by core any more (MC4 has no allowed file).
