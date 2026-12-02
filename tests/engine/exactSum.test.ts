@@ -26,24 +26,46 @@ const sumOf = (values: readonly number[], rounding?: OutputRounding): number => 
   return combined.output?.value as number;
 };
 
-const TABLE: Array<[string, number[], OutputRounding | undefined]> = [
-  ['a big value and its opposite around a small one', [1e20, 0.1, -1e20], undefined],
-  ['a big value, five, the opposite', [1e20, 5, -1e20], undefined],
-  ['the classic binary pair', [0.1, 0.2], undefined],
-  ['many tenths', Array.from({ length: 10 }, () => 0.1), undefined],
-  ['extreme exponents', [1e308, 1e-300, -1e308], undefined],
-  ['small against big', [1e-300, 1e300, -1e300], undefined],
-  ['negative zero never', [-0, 0], undefined],
-  ['cancelling', [3, -3], undefined],
-  ['a tie rounded half up to an integer', [0.25, 0.25], { scale: 0, mode: 'halfUp' }],
-  ['a tie rounded half even', [1.25, 1.25], { scale: 0, mode: 'halfEven' }],
-  ['a rounding at the second place', [1.005, 0.001], { scale: 2, mode: 'halfUp' }],
+const TABLE: Array<[string, number[], OutputRounding | undefined, number]> = [
+  ['a big value and its opposite around a small one', [1e20, 0.1, -1e20], undefined, 0.1],
+  ['a big value, five, the opposite', [1e20, 5, -1e20], undefined, 5],
+  ['the classic binary pair', [0.1, 0.2], undefined, 0.3],
+  ['many tenths', Array.from({ length: 10 }, () => 0.1), undefined, 1],
+  ['extreme exponents', [1e308, 1e-300, -1e308], undefined, 1e-300],
+  ['small against big', [1e-300, 1e300, -1e300], undefined, 1e-300],
+  [
+    'the largest finite value around the smallest subnormal',
+    [1.79e308, 5e-324, -1.79e308],
+    undefined,
+    5e-324,
+  ],
+  ['negative zero never', [-0, 0], undefined, 0],
+  ['cancelling', [3, -3], undefined, 0],
+  ['a tie rounded half up to an integer', [0.25, 0.25], { scale: 0, mode: 'halfUp' }, 1],
+  [
+    'a tie rounded half even to the even lower value',
+    [1, 0.125],
+    { scale: 2, mode: 'halfEven' },
+    1.12,
+  ],
+  [
+    'a tie rounded half even to the even upper value',
+    [1, 0.135],
+    { scale: 2, mode: 'halfEven' },
+    1.14,
+  ],
+  ['a tie rounded half even at zero places', [1.25, 1.25], { scale: 0, mode: 'halfEven' }, 2],
+  ['a rounding at the second place', [1.005, 0.001], { scale: 2, mode: 'halfUp' }, 1.01],
 ];
 
 describe('R42: exact number sums', () => {
-  it.each(TABLE)('%s equals the exact reference', (_name, values, rounding) => {
-    expect(sumOf(values, rounding)).toBe(reference(values, rounding));
-  });
+  it.each(TABLE)(
+    '%s equals the exact reference and its expected value',
+    (_name, values, rounding, expected) => {
+      expect(sumOf(values, rounding)).toBe(expected);
+      expect(reference(values, rounding)).toBe(expected);
+    },
+  );
 
   it('gives 0.1 for 1e20, 0.1, -1e20 whatever the order of the inputs', () => {
     const orders = [
