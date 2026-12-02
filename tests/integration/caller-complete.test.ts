@@ -73,6 +73,11 @@ const PLUGIN_SIDE: Record<string, string> = {
   'ModelRegistry.register/0': 'a model is a plugin object, read by the port',
   'DSLRegistry.register/0': 'an evaluator is a plugin object, read by the port',
 };
+/**
+ * PREDICATES: answer `false` for any value they do not recognise, with no trap run and no throw
+ * (ruling on `isUndetermined`); the generated inventory of `caller-inventory.test.ts` asserts it too.
+ */
+const PREDICATES = new Set(['isUndetermined/0']);
 /** Exports that are not callable with data, with the reason. */
 const NOT_DATA: Record<string, string> = {
   PPEEngine: 'its constructor and methods are enumerated below',
@@ -138,6 +143,19 @@ function findViolations(namespace: Record<string, unknown>): string[] {
   const violations: string[] = [];
   for (const { id, call } of inventory(namespace)) {
     if (id in PLUGIN_SIDE) continue;
+    if (PREDICATES.has(id)) {
+      const log: string[] = [];
+      const error = outcome(() => call(recording({}, log), undefined));
+      const answer = (() => {
+        try {
+          return call(recording({}, log), undefined);
+        } catch {
+          return 'threw';
+        }
+      })();
+      if (error !== undefined || answer !== false || log.length > 0) violations.push(id);
+      continue;
+    }
     for (const filler of FILLERS) {
       const log: string[] = [];
       const error = outcome(() => call(recording({}, log), filler));

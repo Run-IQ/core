@@ -115,7 +115,13 @@ type Treatment =
   /** A plugin object, read by the plugin port (its own inventory and hostile test). */
   | { readonly kind: 'plugin'; readonly why: string }
   /** Replaced by a fixed text, not refused: the ruling on this variant is asked. */
-  | { readonly kind: 'fixed'; readonly why: string };
+  | { readonly kind: 'fixed'; readonly why: string }
+  /**
+   * A predicate (PREDICATES, ruling of 15 November on `isUndetermined`): it answers `false` for any
+   * value it does not recognise, a Proxy, an accessor or a foreign object included, never throws,
+   * and runs no trap and no getter.
+   */
+  | { readonly kind: 'predicate' };
 
 interface Signature {
   readonly arity: number;
@@ -135,6 +141,7 @@ type Declarations = Record<string, Signature | { readonly constant: true }>;
 
 const copied = (...where: string[]): Treatment => ({ kind: 'copied', where });
 const cause: Treatment = { kind: 'cause' };
+const predicate: Treatment = { kind: 'predicate' };
 const at = (cls: string, position: number): Treatment => copied(`/${cls}/argument${position}`);
 
 const row = {
@@ -234,6 +241,7 @@ const DECLARED: Declarations = {
   VERSION: { constant: true },
   DEFAULT_LIMITS: { constant: true },
   MAX_LISTED_POINTERS: { constant: true },
+  ERROR_CAUSES: { constant: true },
   hydrateRule: helper('hydrateRule', (ns) => [ruleOf(ns)]),
   hydrateRules: helper('hydrateRules', (ns) => [[ruleOf(ns)]]),
   canonicalStringify: helper('canonicalStringify', () => [{ a: 1 }]),
@@ -251,6 +259,18 @@ const DECLARED: Declarations = {
     { outputs: [] },
     undefined,
   ]),
+  // A model builds it from its own data: both parameters are copied, a bad one is an engine error.
+  undetermined: {
+    arity: 2,
+    params: [copied('/undetermined/0'), copied('/undetermined/1')],
+    valid: () => [['/a'], 'because'],
+  },
+  // PREDICATES: false for anything it does not recognise, no trap, no getter, never a throw.
+  isUndetermined: {
+    arity: 1,
+    params: [predicate],
+    valid: (ns) => [(ns['undetermined'] as Fn)(['/a'])],
+  },
   readsOf: {
     arity: 3,
     params: [
@@ -582,6 +602,24 @@ export async function findViolations(
       const treatment: Treatment | undefined = sig.params[position];
       if (treatment?.kind === 'plugin') continue;
       const probe: Probe = { log: [], runs: { n: 0 } };
+      if (treatment?.kind === 'predicate') {
+        for (const [what, value] of hostileValues(probe)) {
+          const args = sig.valid(ns);
+          args[position] = value;
+          const out = await run(surface, receiver, args);
+          const where = `${surface.id} argument ${position} = ${what}`;
+          if (probe.log.length > 0 || probe.runs.n > 0) {
+            violations.push(`${where}: ran ${probe.log.join(',') || 'a getter'}`);
+          } else if (out.threw) {
+            violations.push(`${where}: a predicate threw`);
+          } else if (out.value !== false) {
+            violations.push(`${where}: a predicate answered ${String(out.value)}, not false`);
+          }
+          probe.log.length = 0;
+          probe.runs.n = 0;
+        }
+        continue;
+      }
       const values =
         treatment === undefined
           ? hostileValues(probe).slice(0, 5)
@@ -734,6 +772,33 @@ describe('AL1: the generator catches each planted shape', () => {
       'plantedRest: length 0, declared 1 (a default or a rest parameter?)',
     );
     expect(violations.some((v) => v.startsWith('plantedRest argument 0'))).toBe(true);
+  });
+
+  it('PREDICATES: a predicate that reads its argument, throws or answers true is caught', async () => {
+    const declaration = {
+      plantedPredicate: { arity: 1, params: [predicate], valid: () => [undefined] },
+    };
+    const reads = await planted(
+      { plantedPredicate: (v: { a?: unknown } | undefined) => v?.a === 1 },
+      declaration,
+    );
+    expect(reads.some((v) => v.startsWith('plantedPredicate argument 0'))).toBe(true);
+    const throws = await planted(
+      {
+        plantedPredicate: (v: unknown) => {
+          if (v !== undefined) throw new Error('boom');
+          return false;
+        },
+      },
+      declaration,
+    );
+    expect(throws.some((v) => v.includes('a predicate threw'))).toBe(true);
+    const truthy = await planted({ plantedPredicate: () => true }, declaration);
+    expect(truthy.some((v) => v.includes('not false'))).toBe(true);
+    // a predicate that answers false and touches nothing is fine
+    expect(await planted({ plantedPredicate: (v: unknown) => v === 'never' }, declaration)).toEqual(
+      [],
+    );
   });
 
   it('3. an export whose name ends in Error is probed like any other', async () => {
