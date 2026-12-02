@@ -666,6 +666,17 @@ describe('R16: the copier reports its own holes', () => {
   });
 });
 
+describe('R16: a Date slot under another prototype is not copied as an object', () => {
+  it('refuses the Date with its pointer', () => {
+    const date = Object.setPrototypeOf(new Date(0), Object.prototype) as Date;
+    const copier = new InputCopier(resolveLimits());
+
+    copier.copy({ nested: date }, '/data');
+
+    expect(copier.reasons).toEqual(['/data/nested is not JSON: a Date with a plain prototype']);
+  });
+});
+
 describe('R18: what a hook returns is bounded in size and depth', () => {
   it('a state of 2 000 000 items is refused with the limit', async () => {
     const built = build([
