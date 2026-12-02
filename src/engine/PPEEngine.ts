@@ -648,10 +648,14 @@ export class PPEEngine {
       ),
       // In `compareRuleIdentity` order of the rules, not the order of the label text (R4).
       readsUndeclared: Object.freeze(
-        [...filterResult.readsUndeclared]
-          .sort((a, b) => compareRuleIdentity(a, b))
-          .map((rule) => ruleLabel(rule))
-          .filter((label, index, labels) => labels.indexOf(label) === index),
+        // A label once (a Set keeps the first place): linear, the rule set may be 100 000 rules.
+        [
+          ...new Set(
+            [...filterResult.readsUndeclared]
+              .sort((a, b) => compareRuleIdentity(a, b))
+              .map((rule) => ruleLabel(rule)),
+          ),
+        ],
       ),
       trace,
       diagnostics: [...filterResult.diagnostics, ...hookDiagnostics],

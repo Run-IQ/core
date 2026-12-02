@@ -416,8 +416,8 @@ export class ExecutionPipeline {
       else list.push(pending.rule);
     }
     for (const [name, rules] of feeders) {
-      const ids: string[] = [];
-      for (const rule of rules) if (!ids.includes(rule.id)) ids.push(rule.id);
+      // Each id once, in contribution order (a Set keeps the first place: linear).
+      const ids = [...new Set(rules.map((rule) => rule.id))];
       const existing = outputs.get(name);
       if (existing !== undefined) {
         // The value is dropped: an undetermined output has no `value` key.
