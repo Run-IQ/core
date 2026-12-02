@@ -100,15 +100,16 @@ const describeSpec = (spec: DimensionSpec): string =>
 const ALWAYS_OPEN = { effectiveFrom: new Date(0), effectiveUntil: null };
 
 /** The exclusion of a rule that spec refuses: its code and message, as spec words them. */
-function invalidRule(rule: Rule, error: SpecError, where = ''): Exclusion {
+function invalidRule(rule: Rule, error: SpecError, dimension?: string): Exclusion {
+  const label = `${rule.id}@${rule.version}`;
   return {
     reason: 'INVALID_RULE',
-    detail: `Invalid rule ${rule.id}@${rule.version}: ${where}${error.code}: ${error.message}`,
+    detail: `Invalid rule ${label}: ${dimension === undefined ? '' : `dimension ${dimension}: `}${error.code}: ${error.message}`,
     // Spec's code, never its message (which can quote a value): D-40.
     proofDetail:
-      where === ''
-        ? `INVALID_RULE: rule ${rule.id}@${rule.version} has an invalid window (${error.code})`
-        : `INVALID_RULE: rule ${rule.id}@${rule.version} has an invalid dimension ${where.replace(/^dimension /, '').replace(/: $/, '')} (${error.code})`,
+      dimension === undefined
+        ? `INVALID_RULE: rule ${label} has an invalid window (${error.code})`
+        : `INVALID_RULE: rule ${label} has an invalid dimension ${dimension} (${error.code})`,
   };
 }
 
@@ -234,7 +235,7 @@ export class RuleFilter {
           // with spec's error, unchanged. Anything else is the rule's (a spec or a referential
           // it names): the rule is skipped, never counted as a mismatch.
           if (error.code === 'INVALID_INPUT') throw error;
-          return invalidRule(rule, error, `dimension ${key}: `);
+          return invalidRule(rule, error, key);
         }
         if (match.result !== true) {
           // An `unknown` membership excludes the rule: core's choice, 9Q decides it.

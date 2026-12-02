@@ -297,7 +297,7 @@ describe('ExceptionProcessor', () => {
         expect(expected.skipped).toEqual([
           {
             rule: i,
-            proofDetail: expect.any(String),
+            proofDetail: 'inhibits SC@1, which takes precedence and already fired',
             reason: 'RULE_CONFLICT',
             detail: 'inhibits SC@1, which takes precedence and already fired',
           },
@@ -336,7 +336,7 @@ describe('ExceptionProcessor', () => {
           },
           {
             rule: d3,
-            proofDetail: expect.any(String),
+            proofDetail: 'inhibits d1@1, which takes precedence and already fired',
             reason: 'RULE_CONFLICT',
             detail: 'inhibits d1@1, which takes precedence and already fired',
           },
@@ -495,7 +495,8 @@ describe('ExceptionProcessor', () => {
       expect(result.skipped).toEqual([
         {
           rule: t,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'INVALID_PARAMS: model rate refused the params of T@1 after substitution by S@1',
           reason: 'INVALID_PARAMS',
           detail: 'after substitution by S@1: rate must be a number; see the model docs',
         },
@@ -513,7 +514,8 @@ describe('ExceptionProcessor', () => {
       expect(result.skipped).toEqual([
         {
           rule: t,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'INVALID_PARAMS: model rate refused the params of T@1 after substitution by B@1, A@1',
           reason: 'INVALID_PARAMS',
           detail: 'after substitution by B@1, A@1: rate must be a number; see the model docs',
         },
@@ -615,7 +617,7 @@ describe('ExceptionProcessor', () => {
       expect(expected.skipped).toEqual([
         {
           rule: b,
-          proofDetail: expect.any(String),
+          proofDetail: 'tied with A@1 at priority 5000; the lowest id@version wins',
           reason: 'RULE_CONFLICT',
           detail: 'tied with A@1 at priority 5000; the lowest id@version wins',
         },
@@ -831,7 +833,7 @@ describe('ExceptionProcessor', () => {
       expect(expected.skipped).toEqual([
         {
           rule: b,
-          proofDetail: expect.any(String),
+          proofDetail: 'tied with sc-a@1 at priority 9000; the lowest id@version wins',
           reason: 'RULE_CONFLICT',
           detail: 'tied with sc-a@1 at priority 9000; the lowest id@version wins',
         },
@@ -869,7 +871,8 @@ describe('ExceptionProcessor', () => {
       expect(result.skipped).toEqual([
         {
           rule: sc,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: SC@1 declares an exception output that differs from the rules it targets',
           reason: 'OUTPUT_MISMATCH',
           detail:
             'shortCircuit of SC@1 on output riskLevel: value "medium" does not match type enum (low, high)',
@@ -883,7 +886,8 @@ describe('ExceptionProcessor', () => {
       expect(processor.apply([bad], 'throw').skipped).toEqual([
         {
           rule: bad,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: SC@1 declares an exception output that differs from the rules it targets',
           reason: 'OUTPUT_MISMATCH',
           detail: 'shortCircuit of SC@1 on output value: value "x" does not match type number',
         },
@@ -900,7 +904,8 @@ describe('ExceptionProcessor', () => {
       expect(result.skipped).toEqual([
         {
           rule: sc,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: SC@1 declares an exception output that differs from the rules it targets',
           reason: 'OUTPUT_MISMATCH',
           detail: 'shortCircuit of SC@1 on output flags: no rule in play declares output flags',
         },
@@ -919,7 +924,8 @@ describe('ExceptionProcessor', () => {
       expect(result.skipped).toEqual([
         {
           rule: sc,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: SC@1 declares an exception output that differs from the rules it targets',
           reason: 'OUTPUT_MISMATCH',
           detail:
             'shortCircuit of SC@1 on output riskLevel: the rules feeding it declare it differently (enum/highestPriority (low, high), number/sum)',
@@ -1008,7 +1014,8 @@ describe('ExceptionProcessor short-circuits on decimal outputs (R38)', () => {
       expect(result.skipped).toEqual([
         {
           rule: sc,
-          proofDetail: expect.any(String),
+          proofDetail:
+            'OUTPUT_MISMATCH: SC@1 declares an exception output that differs from the rules it targets',
           reason: 'OUTPUT_MISMATCH',
           detail: `shortCircuit of SC@1 on output amount: value ${written} ${expected}`,
         },
