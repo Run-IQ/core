@@ -3,6 +3,7 @@ import { raiseLimit } from '../errors/EngineLimitError.js';
 import type { EngineLimits } from '../limits.js';
 import { describeFault, faultOf } from '../engine/pluginPort.js';
 import { clip } from '../utils/frozenCopy.js';
+import { isDate, timeOf } from '../utils/reflect.js';
 import { NotPlain, isDateObject, isPlainPrototype, markerKind } from '../utils/plain.js';
 import { toReferenceDate } from '@run-iq/spec';
 import { CHARS_PER_NODE, hasLoneSurrogate, serializedLength } from '../utils/weight.js';
@@ -226,20 +227,18 @@ export class InputCopier {
         } else {
           // Plainness is decided once, from one read of the prototype.
           const prototype: unknown = Object.getPrototypeOf(value);
-          if (!isPlainPrototype(prototype)) {
-            // A Date is copied (or written as its string, for a rule), so that nobody holds the
-            // one the evaluation records. Spec refuses it in `data` and `meta.context`;
-            // `meta.effectiveDate` and `meta.dates` take it. Anything else that is not plain is
-            // replaced by a marker spec refuses, never kept. The brand is read only here: a plain
-            // object is not a date, and a read through a Proxy is not wasted on every object.
+          if (isDate(value)) {
             this.leaf();
-            const marked = markerKind(value);
-            if (marked !== undefined) {
-              // A marker the inbound copier left for a value of a rule that is not plain (B12).
-              this.markNotPlain(value, marked, put, parent, key, at);
-            } else if (isDateObject(value)) {
-              // justification: `isDateObject` passed, so `getTime` returns a number.
-              const time = Date.prototype.getTime.call(value) as number;
+            if (!isDateObject(value)) {
+              const reason =
+                prototype === null || isPlainPrototype(prototype)
+                  ? 'a Date with a plain prototype'
+                  : 'a Date with a foreign prototype';
+              this.reasons.push(`${at()} is not JSON: ${reason}`);
+              put(parent, key, new NotPlain(reason));
+            } else {
+              // justification: isDateObject passed, so the captured Date slot is valid.
+              const time = timeOf(value);
               let copy: unknown = new Date(time);
               if (this.datesAsStrings) {
                 try {
@@ -253,6 +252,20 @@ export class InputCopier {
                 }
               }
               put(parent, key, copy);
+            }
+            return;
+          }
+          if (!isPlainPrototype(prototype)) {
+            // A Date is copied (or written as its string, for a rule), so that nobody holds the
+            // one the evaluation records. Spec refuses it in `data` and `meta.context`;
+            // `meta.effectiveDate` and `meta.dates` take it. Anything else that is not plain is
+            // replaced by a marker spec refuses, never kept. The brand is read only here: a plain
+            // object is not a date, and a read through a Proxy is not wasted on every object.
+            this.leaf();
+            const marked = markerKind(value);
+            if (marked !== undefined) {
+              // A marker the inbound copier left for a value of a rule that is not plain (B12).
+              this.markNotPlain(value, marked, put, parent, key, at);
             } else if (this.ruleMode) {
               const kind = describeKind(prototype);
               this.refusals.push(`${at()} is not a plain object: ${kind}`);
