@@ -402,11 +402,17 @@ describe('round 1 of the audit (T1 to T5, T7c)', () => {
   it.each(['extraKeys', 'keys', 'detail', 'kind'])(
     'T2: a polluted Object.prototype.%s changes no model output',
     async (key) => {
-      const result = await poisoned(key, ['evil'], () =>
-        run(engine([valueModel({ R1: 5 })]), [makeRule({ id: 'R1', model: 'v' })]),
+      const marker = 'POLLUTED-MARKER';
+      const result = await poisoned(key, key === 'detail' ? marker : ['evil'], () =>
+        run(engine([valueModel({ R1: 5, R2: { value: 5 } })]), [
+          makeRule({ id: 'R1', model: 'v' }),
+          makeRule({ id: 'R2', model: 'v' }),
+        ]),
       );
       expect(result.pendingRules).toEqual([]);
-      expect(result.value).toBe(5);
+      expect(result.value).toBe(10);
+      // an inherited `detail` would show in the trace step and the breakdown
+      expect(JSON.stringify(result)).not.toContain(marker);
     },
   );
 
