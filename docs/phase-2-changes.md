@@ -97,4 +97,4 @@ The stages after the condition now follow the same rule: a fault of one rule mak
 - The interim guard (R32) is one level: a pending carrier makes the rules it would have changed pending, and a pending dominant (known before execution, or ended pending in execution) makes the rule below it pending, but nothing goes further. 9M2 replaces it wholesale.
 - A rule whose reads are not declared (`readsUndeclared`) is still `determined` in 9M1; 9O caps it.
 - After a substitution the model is asked what it reads again with the final params (R41, ruling 19); the condition's reads are not asked again.
-- `number` sums use spec's exported decimal functions. R42 stays open until spec exports `sumNumbers` and core calls it (one implementation).
+- `number` sums are spec's own `sumNumbers` (R42): one implementation with its verifier.
