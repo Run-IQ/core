@@ -81,6 +81,7 @@ const VALID: Record<string, unknown[]> = {
   UnexpectedEngineError: [new Error('x')],
   EngineConfigError: ['/strict', 'must be true or false'],
   CallbackError: ['onSnapshotError', new Error('x')],
+  StratificationError: [['a@1']],
 };
 type Ctor = new (...args: unknown[]) => Error;
 const classes = Object.entries(errors) as Array<[string, Ctor]>;

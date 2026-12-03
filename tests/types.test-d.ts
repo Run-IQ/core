@@ -302,12 +302,10 @@ describe('the transitional aliases are exactly the Omit of spec and result types
     expectTypeOf<UnsealedResult['outputs']>().toEqualTypeOf<EvaluationResult['outputs']>();
   });
 
-  it('UnsettledException is ProofException without status, stratum and salt (9M2, Task 10)', () => {
-    expectTypeOf<UnsettledException>().toEqualTypeOf<
-      Omit<SpecProofException, 'status' | 'stratum' | 'salt'>
-    >();
-    expectTypeOf<UnsettledException>().not.toHaveProperty('status');
-    expectTypeOf<UnsettledException>().not.toHaveProperty('stratum');
+  it('UnsettledException is ProofException without salt (9M2 F7)', () => {
+    expectTypeOf<UnsettledException>().toEqualTypeOf<Omit<SpecProofException, 'salt'>>();
+    expectTypeOf<UnsettledException['status']>().toEqualTypeOf<SpecProofException['status']>();
+    expectTypeOf<UnsettledException['stratum']>().toEqualTypeOf<SpecProofException['stratum']>();
     expectTypeOf<UnsettledException>().not.toHaveProperty('salt');
     expectTypeOf<UnsettledException['affected']>().toEqualTypeOf<SpecProofException['affected']>();
   });
@@ -393,6 +391,9 @@ describe('9M1 sub-PR 1 (MC7): outcome types', () => {
       readonly detail: string;
       readonly proofDetail: string;
       readonly missing: readonly JsonPointer[];
+      readonly fired?: boolean;
+      readonly carrier?: { readonly ruleId: string; readonly version: number };
+      readonly shortCircuits?: readonly string[];
     }>();
     expectTypeOf<PendingRule>().not.toHaveProperty('stratum');
     expectTypeOf<PendingRule>().not.toHaveProperty('subject');

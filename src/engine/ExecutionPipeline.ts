@@ -181,13 +181,16 @@ export class ExecutionPipeline {
     }
 
     const feeding = new Map<string, Rule[]>();
+    const pendingOutputNames = new Set(pendingOutputs.map((entry) => entry.output));
     for (const rule of [...rules].sort(compareByPriorityThenIdentity)) {
       const name = outputOf(rule);
       const shortCircuit = shortCircuits.get(name);
       if (shortCircuit === undefined) {
-        const feeders = feeding.get(name);
-        if (feeders === undefined) feeding.set(name, [rule]);
-        else feeders.push(rule);
+        if (!pendingOutputNames.has(name)) {
+          const feeders = feeding.get(name);
+          if (feeders === undefined) feeding.set(name, [rule]);
+          else feeders.push(rule);
+        }
       } else if (sameRule(rule, shortCircuit.rule)) {
         applied.push(rule);
       } else {
@@ -506,6 +509,23 @@ export class ExecutionPipeline {
       }
     }
 
+    for (const { output, carrier } of pendingOutputs) {
+      for (const rule of rules) {
+        if (rule.model === EXCEPTION_MODEL || outputOf(rule) !== output) continue;
+        if (own.some((entry) => entry.rule === rule)) continue;
+        own.push(
+          pendingRule({
+            rule,
+            reason: 'PENDING_CARRIER',
+            detail: `carrier ${ruleLabel(carrier)} is pending`,
+            proofDetail: `carrier ${ruleLabel(carrier)} is pending`,
+            missing: [],
+            carrier: { ruleId: carrier.id, version: carrier.version },
+          }),
+        );
+      }
+    }
+
     steps.sort(
       (a, b) =>
         compareByPriorityThenIdentity(a.rule, b.rule) ||
@@ -569,11 +589,6 @@ export class ExecutionPipeline {
    * pending feeder, like a candidate would have been (R13).
    */
   /** The crossing of this evaluation: its limits, its budget, its deadline. */
-  private crossing(): Crossing {
-    return { limits: this.limits, budget: this.budget, deadline: this.deadline };
-  }
-
-  /** Marks the outputs of rules that became pending after the pipeline ran (R32). */
   markLate(
     outputs: Record<string, DecisionOutput>,
     pendingRules: ReadonlyArray<PendingRule>,
@@ -581,6 +596,10 @@ export class ExecutionPipeline {
     const map = new Map(Object.entries(outputs));
     this.markUndetermined(map, pendingRules, []);
     return Object.fromEntries([...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  }
+
+  private crossing(): Crossing {
+    return { limits: this.limits, budget: this.budget, deadline: this.deadline };
   }
 
   private markUndetermined(

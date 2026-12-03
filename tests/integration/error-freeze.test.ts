@@ -32,6 +32,7 @@ const SAMPLES: Record<string, () => errors.PPEError> = {
   UnexpectedEngineError: () => new errors.UnexpectedEngineError(new Error('x')),
   EngineConfigError: () => new errors.EngineConfigError('/strict', 'must be true or false'),
   CallbackError: () => new errors.CallbackError('onSnapshotError', new Error('x')),
+  StratificationError: () => new errors.StratificationError(['a@1']),
 };
 
 function assertDeepFrozen(value: unknown, path: string, seen = new Set<unknown>()): void {

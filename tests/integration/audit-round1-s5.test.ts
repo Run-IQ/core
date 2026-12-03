@@ -173,19 +173,16 @@ describe('V2: a carrier pending for its short-circuit blocks its other targets (
   });
 });
 
-describe('V3: a rule below a dominator that ended pending in execution is pending, not dominated', () => {
-  it('A answers undetermined, B is PENDING_DOMINANT and its output undetermined', async () => {
+describe('V3: a rule below a rule in force is dominated before execution', () => {
+  it('A answers undetermined after B has already been excluded', async () => {
     const a = makeRule({ id: 'A', model: 'und', output: 'x', priority: 3000, dominanceGroup: 'g' });
     const b = makeRule({ id: 'B', model: 'm', output: 'y', priority: 1000, dominanceGroup: 'g' });
     const und = model('und', () => undetermined(['/q']), { listVariables: () => [] });
     const result = await run(engine([und, plain()]), [a, b]);
-    expect(result.skippedRules).toEqual([]);
-    expect(result.pendingRules.map((p) => [p.rule.id, p.reason])).toEqual([
-      ['A', 'UNDETERMINED'],
-      ['B', 'PENDING_DOMINANT'],
+    expect(result.skippedRules.map((entry) => [entry.rule.id, entry.reason])).toEqual([
+      ['B', 'DOMINATED'],
     ]);
-    expect(result.pendingRules[1]?.detail).toBe('A@1 of dominance group g is pending');
-    expect(result.outputs['y']).toMatchObject({ status: 'undetermined', pending: ['B'] });
+    expect(result.pendingRules.map((p) => [p.rule.id, p.reason])).toEqual([['A', 'UNDETERMINED']]);
   });
 });
 

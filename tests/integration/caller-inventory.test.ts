@@ -379,6 +379,7 @@ const DECLARED: Declarations = {
     [cause, at('SnapshotFailureError', 1)],
     [new Error('x'), 'save'],
   ),
+  ...errorClass('StratificationError', [at('StratificationError', 0)], [['a@1']]),
   ...errorClass(
     'UnexpectedEngineError',
     [cause, at('UnexpectedEngineError', 1)],

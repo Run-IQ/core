@@ -4,11 +4,6 @@ import type { SkippedRule } from '../types/result.js';
 import { compareByPriorityThenIdentity, resolveTie } from './resolveTie.js';
 
 export class DominanceResolver {
-  /**
-   * Within a dominanceGroup only the highest priority applies; the others are DOMINATED.
-   * A tie at the top of a group is a conflict (see resolveTie). Rules without a group are never
-   * dominated and never in conflict. Kept rules are ordered by priority descending, then id@version.
-   */
   resolve(
     rules: ReadonlyArray<Rule>,
     mode: 'throw' | 'first',
@@ -30,8 +25,8 @@ export class DominanceResolver {
     const groupNames = [...groups.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     for (const group of groupNames) {
       const members = groups.get(group) ?? [];
-      const top = members.reduce((max, r) => Math.max(max, r.priority), -Infinity);
-      const head = members.filter((r) => r.priority === top);
+      const top = members.reduce((max, rule) => Math.max(max, rule.priority), -Infinity);
+      const head = members.filter((rule) => rule.priority === top);
       const tie = resolveTie(head, mode);
       const winner = tie.winner;
       skipped.push(...tie.losers);
@@ -39,7 +34,6 @@ export class DominanceResolver {
       for (const rule of members) {
         if (rule.priority < top) {
           const detail = `dominated by ${winner.id}@${winner.version} (priority ${winner.priority}) in group ${group}`;
-          // Labels, priorities and the group name only: the proof text is the detail.
           skipped.push({ rule, reason: 'DOMINATED', detail, proofDetail: detail });
         }
       }
