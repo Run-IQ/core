@@ -8,6 +8,7 @@ import { InputCopier } from '../../src/input/copyInput.js';
 import type { Rule } from '../../src/types/rule.js';
 import { makeRule, makeInput, StubModel, StubPlugin } from '../helpers.js';
 import type { PPEPlugin } from '../../src/types/plugin.js';
+import { findStratificationCycle, settle } from '../../src/engine/settlement.js';
 
 // The scale tests of D-26: each default limit is held at its value, with a written budget. They
 // read a clock, so they run in the heavy project (`npm run test:heavy`), one file at a time.
@@ -17,6 +18,47 @@ const failureOf = async (run: () => Promise<unknown>): Promise<unknown> =>
     () => undefined,
     (error: unknown) => error,
   );
+
+describe('9M2 stratification index', () => {
+  it('checks 10,000 rules with 1,000 carriers within the written F10 budget', () => {
+    const rules = Array.from({ length: 10_000 }, (_, index) =>
+      makeRule(
+        index < 1_000
+          ? {
+              id: `carrier-${index}`,
+              model: '@run-iq/exception',
+              priority: index,
+              exceptions: [{ kind: 'shortCircuit', output: `out-${index}`, value: index }],
+            }
+          : { id: `rule-${index}`, model: 'm', priority: index },
+      ),
+    );
+    const start = performance.now();
+    expect(findStratificationCycle(rules)).toBeUndefined();
+    expect(performance.now() - start).toBeLessThan(5_000);
+  }, 30_000);
+
+  it('settles 8,000 rules in one dominance group within the written budget', () => {
+    const rules = Array.from({ length: 8_000 }, (_, index) =>
+      makeRule({ id: `group-${index}`, model: 'm', priority: 8_000 - index, dominanceGroup: 'g' }),
+    );
+    const metrics = { steps: 0 };
+    const start = performance.now();
+    expect(findStratificationCycle(rules, metrics)).toBeUndefined();
+    const result = settle(
+      rules.map((rule) => ({ rule, c: 1 })),
+      new Set(),
+      metrics,
+    );
+    expect(result.states.get(rules[0]!)).toEqual({ state: 'live' });
+    expect(result.states.get(rules[7_999]!)).toMatchObject({
+      state: 'out',
+      reason: 'DOMINATED',
+    });
+    expect(metrics.steps).toBeLessThan(100_000);
+    expect(performance.now() - start).toBeLessThan(5_000);
+  }, 30_000);
+});
 
 describe('maxRules (100 000): the rules of one evaluation', () => {
   it('evaluates maxRules simple rules on a small input in under 10 s', async () => {

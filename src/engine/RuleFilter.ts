@@ -32,6 +32,8 @@ import { readsOf } from '../context/reads.js';
 import { normalizeMeta } from '../input/normalizeMeta.js';
 import type { NormalizedMeta } from '../input/normalizeMeta.js';
 import { handleThrown } from '../utils/reflect.js';
+import { findStratificationCycle } from './settlement.js';
+import { StratificationError } from '../errors/StratificationError.js';
 
 export interface FilterResult {
   readonly passed: readonly Rule[];
@@ -193,16 +195,30 @@ export class RuleFilter {
     const missing = new Set<string>();
     const diagnostics: Diagnostic[] = [];
 
+    const preconditions = new Map<Rule, Outcome | null>();
+    const eligible: Rule[] = [];
     for (const rule of rules) {
-      const outcome = await this.checkRule(
-        rule,
-        scope,
-        now,
-        missing,
-        diagnostics,
-        readsUndeclared,
-        modelReads,
-      );
+      const outcome = this.checkRulePreconditions(rule, scope, now);
+      preconditions.set(rule, outcome);
+      if (outcome === null) eligible.push(rule);
+    }
+    const cycle = findStratificationCycle(eligible);
+    if (cycle !== undefined) {
+      throw new StratificationError(cycle.map((rule) => ruleLabel(rule)));
+    }
+
+    for (const rule of rules) {
+      const precondition = preconditions.get(rule) as Outcome | null;
+      const outcome =
+        precondition ??
+        (await this.checkRuleCondition(
+          rule,
+          scope,
+          missing,
+          diagnostics,
+          readsUndeclared,
+          modelReads,
+        ));
       if (outcome === null) {
         passed.push(rule);
       } else if (isUndecided(outcome)) {
@@ -236,15 +252,7 @@ export class RuleFilter {
     };
   }
 
-  private async checkRule(
-    rule: Rule,
-    scope: Scope,
-    now: Date,
-    missing: Set<string>,
-    diagnostics: Diagnostic[],
-    readsUndeclared: Rule[],
-    modelReads: Map<string, readonly string[]>,
-  ): Promise<Outcome | null> {
+  private checkRulePreconditions(rule: Rule, scope: Scope, now: Date): Outcome | null {
     // 1. Date filter: half-open window [effectiveFrom, effectiveUntil)
     let active: boolean;
     try {
@@ -321,7 +329,17 @@ export class RuleFilter {
         }
       }
     }
+    return null;
+  }
 
+  private async checkRuleCondition(
+    rule: Rule,
+    scope: Scope,
+    missing: Set<string>,
+    diagnostics: Diagnostic[],
+    readsUndeclared: Rule[],
+    modelReads: Map<string, readonly string[]>,
+  ): Promise<Outcome | null> {
     // 4. Reads and condition. The reads are asked once per rule that reaches this stage (D-39):
     // the condition's DSL and the rule's model.
     const evaluator =
