@@ -10,9 +10,8 @@ import { serializedLength } from '../utils/weight.js';
 export type RuleState = 'applied' | 'skipped' | 'pending';
 
 /**
- * Why a rule is pending (D-8). In 9M1 the engine writes `UNDETERMINED` and `ERROR` and, under the
- * interim guard, `PENDING_CARRIER` and `PENDING_DOMINANT`; `AMBIGUOUS_ORDER` is declared and never
- * written (9R2).
+ * Why a rule is pending (D-8). The engine writes `UNDETERMINED` and `ERROR`, plus settlement's
+ * `PENDING_CARRIER` and `PENDING_DOMINANT`; `AMBIGUOUS_ORDER` is declared and never written (9R2).
  */
 export type PendingReason =
   'UNDETERMINED' | 'ERROR' | 'AMBIGUOUS_ORDER' | 'PENDING_CARRIER' | 'PENDING_DOMINANT';
@@ -31,6 +30,12 @@ export interface PendingRule {
   readonly detail: string;
   readonly proofDetail: string;
   readonly missing: readonly JsonPointer[];
+  /** Whether a carrier's exceptions fired even though its own computation is pending. */
+  readonly fired?: boolean;
+  /** The pending carrier that holds this rule, when the reason is PENDING_CARRIER. */
+  readonly carrier?: { readonly ruleId: string; readonly version: number };
+  /** The outputs named by a pending carrier that did not fire. */
+  readonly shortCircuits?: readonly string[];
 }
 
 /**
@@ -67,6 +72,9 @@ export function pendingRule(fields: {
   readonly detail: string;
   readonly proofDetail: string;
   readonly missing: readonly JsonPointer[];
+  readonly fired?: boolean;
+  readonly carrier?: { readonly ruleId: string; readonly version: number };
+  readonly shortCircuits?: readonly string[];
 }): PendingRule {
   return Object.freeze({
     rule: fields.rule,
@@ -74,5 +82,10 @@ export function pendingRule(fields: {
     detail: fields.detail,
     proofDetail: fields.proofDetail,
     missing: Object.freeze([...fields.missing]),
+    ...(fields.fired === undefined ? {} : { fired: fields.fired }),
+    ...(fields.carrier === undefined ? {} : { carrier: Object.freeze({ ...fields.carrier }) }),
+    ...(fields.shortCircuits === undefined
+      ? {}
+      : { shortCircuits: Object.freeze([...fields.shortCircuits]) }),
   });
 }

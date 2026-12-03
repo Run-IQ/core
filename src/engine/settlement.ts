@@ -9,7 +9,7 @@ import {
 import type { RuleException, RuleSelector } from '@run-iq/spec';
 import type { DimensionSpec } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
-import { exceptionsOf, groupOf } from '../utils/values.js';
+import { exceptionsOf, groupOf, isPlainObject } from '../utils/values.js';
 import { compareByPriorityThenIdentity } from './resolveTie.js';
 
 export type SettlementTruth = 1 | 0 | undefined;
@@ -129,6 +129,16 @@ interface SubstitutionClaim {
   readonly exception: Extract<RuleException, { kind: 'substitute' }>;
   readonly key: string;
   readonly value: string;
+}
+
+function substitutionClaims(value: unknown, path: string): Array<[string, string]> {
+  if (isPlainObject(value)) {
+    const entries = Object.entries(value);
+    if (entries.length > 0) {
+      return entries.flatMap(([key, child]) => substitutionClaims(child, `${path}.${key}`));
+    }
+  }
+  return [[path, canonicalize(value)]];
 }
 
 interface SettlementIndex {
@@ -389,13 +399,8 @@ function buildIndex(
           addToMap(inhibitedBy, target, carrier);
         } else {
           addToMap(substitutedBy, target, carrier);
-          for (const [key, value] of Object.entries(exception.params)) {
-            addToMap(subClaims, target, {
-              carrier,
-              exception,
-              key,
-              value: canonicalize(value),
-            });
+          for (const [key, value] of substitutionClaims(exception.params, '')) {
+            addToMap(subClaims, target, { carrier, exception, key, value });
           }
         }
       }

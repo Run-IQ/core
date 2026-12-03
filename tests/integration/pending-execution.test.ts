@@ -54,6 +54,7 @@ type Out = {
   appliedRules: Array<{ id: string }>;
   outputs: Record<string, Record<string, unknown>>;
   value: number | undefined;
+  diagnostics: Array<{ source: string; message: string }>;
   proof?: { exceptions?: unknown };
 };
 const run = async (e: PPEEngine, rules: ReturnType<typeof makeRule>[]): Promise<Out> =>
@@ -118,6 +119,63 @@ describe('R18, R30: refused params are an after-condition cause', () => {
       /^INVALID_PARAMS: Invalid params for rule C@1 \(model amount\)/,
     );
     expect(result.outputs['value']).toMatchObject({ status: 'undetermined', pending: ['C'] });
+  });
+});
+
+describe('F11: substitution of an exception rule is explicit', () => {
+  it('reports an ids selector that names an exception-model rule and leaves the decision unchanged', async () => {
+    const exceptionRule = makeRule({
+      id: 'E',
+      model: EXCEPTION_MODEL,
+      exceptions: [{ kind: 'inhibit', targets: { ids: ['nobody'] } }],
+    });
+    const carrier = makeRule({
+      id: 'S',
+      model: EXCEPTION_MODEL,
+      priority: 2000,
+      exceptions: [{ kind: 'substitute', targets: { ids: ['E'] }, params: { amount: 3 } }],
+    });
+    const without = await run(engine([new StubModel('m', 5)]), [
+      makeRule({ id: 'value', model: 'm' }),
+    ]);
+    const withDiagnostic = await run(engine([new StubModel('m', 5)]), [
+      makeRule({ id: 'value', model: 'm' }),
+      exceptionRule,
+      carrier,
+    ]);
+
+    expect(withDiagnostic.diagnostics).toContainEqual({
+      source: 'engine',
+      message: 'substitution of S@1 has no effect on E@1, which computes nothing',
+    });
+    expect(withDiagnostic.value).toBe(without.value);
+    expect(withDiagnostic.outputs.value).toMatchObject(without.outputs.value!);
+  });
+
+  it('does not report a tag selector that reaches an exception-model rule', async () => {
+    const exceptionRule = makeRule({
+      id: 'E',
+      model: EXCEPTION_MODEL,
+      tags: ['exception'],
+      exceptions: [{ kind: 'inhibit', targets: { ids: ['nobody'] } }],
+    });
+    const carrier = makeRule({
+      id: 'S',
+      model: EXCEPTION_MODEL,
+      priority: 2000,
+      exceptions: [{ kind: 'substitute', targets: { tags: ['exception'] }, params: { amount: 3 } }],
+    });
+
+    const result = await run(engine([new StubModel('m', 5)]), [
+      makeRule({ id: 'value', model: 'm' }),
+      exceptionRule,
+      carrier,
+    ]);
+
+    expect(result.diagnostics).not.toContainEqual({
+      source: 'engine',
+      message: 'substitution of S@1 has no effect on E@1, which computes nothing',
+    });
   });
 });
 

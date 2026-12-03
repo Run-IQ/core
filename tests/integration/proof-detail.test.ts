@@ -164,6 +164,29 @@ describe('R44: the proofDetail of each skip row', () => {
     expect(only(short, 'feeder').proofDetail).toBe('output value short-circuited by SC@1');
   });
 
+  it('a beaten carrier no longer inhibits its target', async () => {
+    const beatenCarrier = makeRule({
+      id: 'discount',
+      model: EXCEPTION_MODEL,
+      priority: 1000,
+      dominanceGroup: 'discounts',
+      exceptions: [{ kind: 'inhibit', targets: { ids: ['target'] } }],
+    });
+    const dominant = makeRule({
+      id: 'dominant',
+      model: 'm',
+      priority: 2000,
+      dominanceGroup: 'discounts',
+    });
+    const target = makeRule({ id: 'target', model: 'm' });
+
+    const result = await run([beatenCarrier, dominant, target]);
+
+    expect(only(result, 'discount').reason).toBe('DOMINATED');
+    expect(result.appliedRules.map((rule) => rule.id)).toEqual(['dominant', 'target']);
+    expect(result.skippedRules.some((skip) => skip.rule.id === 'target')).toBe(false);
+  });
+
   it("PLUGIN: the plugin's name, never its words", async () => {
     const skipper: PPEPlugin = {
       name: 'skipper',

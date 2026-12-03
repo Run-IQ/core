@@ -126,9 +126,16 @@ describe('ExceptionProcessor', () => {
         },
       ]);
       const expected: UnsettledException[] = [
-        { ruleId: 'X', version: 1, kind: 'inhibit', affected: [{ ruleId: 'B' }] },
+        {
+          ruleId: 'X',
+          version: 1,
+          kind: 'inhibit',
+          affected: [{ ruleId: 'B' }],
+          status: 'determined',
+          stratum: 0,
+        },
       ];
-      expect(result.applied).toEqual(expected);
+      expect(result.applied).toMatchObject(expected);
       expect(result.shortCircuits.size).toBe(0);
     });
 
@@ -147,7 +154,7 @@ describe('ExceptionProcessor', () => {
           detail: 'inhibited by C@1',
         },
       ]);
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         { ruleId: 'C', version: 1, kind: 'inhibit', affected: [{ ruleId: 'A' }] },
       ]);
     });
@@ -180,7 +187,7 @@ describe('ExceptionProcessor', () => {
           detail: 'inhibited by a@1',
         },
       ]);
-      expect(forward.applied).toEqual([
+      expect(forward.applied).toMatchObject([
         { ruleId: 'a', version: 1, kind: 'inhibit', affected: [{ ruleId: 'b' }] },
       ]);
       expect(processor.apply([b, a], 'throw')).toEqual(forward);
@@ -222,7 +229,7 @@ describe('ExceptionProcessor', () => {
           detail: 'inhibited by X@1',
         },
       ]);
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         { ruleId: 'X', version: 1, kind: 'inhibit', affected: [{ ruleId: 'B' }] },
         { ruleId: 'Y', version: 1, kind: 'inhibit', affected: [] },
       ]);
@@ -241,7 +248,7 @@ describe('ExceptionProcessor', () => {
           detail: 'inhibited by X@1',
         },
       ]);
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         { ruleId: 'X', version: 1, kind: 'inhibit', affected: [{ ruleId: 'B' }] },
         { ruleId: 'Y', version: 1, kind: 'inhibit', affected: [] },
       ]);
@@ -261,7 +268,7 @@ describe('ExceptionProcessor', () => {
           detail: 'inhibited by L@1',
         },
       ]);
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         { ruleId: 'L', version: 1, kind: 'inhibit', affected: [{ ruleId: 'H' }] },
       ]);
     });
@@ -308,13 +315,21 @@ describe('ExceptionProcessor', () => {
             detail: 'output value short-circuited by SC@1',
           },
         ]);
-        expect(expected.applied).toEqual([
+        expect(expected.applied).toMatchObject([
           {
             ruleId: 'SC',
             version: 1,
             kind: 'shortCircuit',
             output: 'value',
             affected: [{ ruleId: 'V' }],
+          },
+          {
+            ruleId: 'I',
+            version: 1,
+            kind: 'inhibit',
+            affected: [{ ruleId: 'SC' }],
+            status: 'conflict',
+            stratum: 0,
           },
         ]);
         for (const order of permutations([sc, i, v])) {
@@ -358,7 +373,7 @@ describe('ExceptionProcessor', () => {
         makeRule({ id: 'm', model: 'm', priority: 300 }),
       ];
       const result = processor.apply([...rules, x], 'throw');
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         {
           ruleId: 'X',
           version: 1,
@@ -391,7 +406,9 @@ describe('ExceptionProcessor', () => {
       const result = processor.apply([x, b], 'throw');
       expect(result.rules).toEqual([b]);
       expect(result.skipped).toEqual([]);
-      expect(result.applied).toEqual([{ ruleId: 'X', version: 1, kind: 'inhibit', affected: [] }]);
+      expect(result.applied).toMatchObject([
+        { ruleId: 'X', version: 1, kind: 'inhibit', affected: [] },
+      ]);
       expectInvariants([x, b], result);
     });
 
@@ -424,7 +441,7 @@ describe('ExceptionProcessor', () => {
           'INVALID_PARAMS: after substitution by S@1: rate must be a number; see the model docs',
         ],
       ]);
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         {
           ruleId: 'SC',
           version: 1,
@@ -462,7 +479,7 @@ describe('ExceptionProcessor', () => {
       expect(result.rules).toHaveLength(1);
       expect(result.rules[0]!.params).toEqual({ rate: 0.1, base: 'x' });
       expect(result.skipped).toEqual([]);
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         { ruleId: 'S-high', version: 1, kind: 'substitute', affected: [{ ruleId: 'T' }] },
         { ruleId: 'S-low', version: 1, kind: 'substitute', affected: [{ ruleId: 'T' }] },
       ]);
@@ -495,7 +512,7 @@ describe('ExceptionProcessor', () => {
 
       expect(result.rules).toEqual([]);
       expect(result.skipped).toEqual([]);
-      expect(result.pending).toEqual([
+      expect(result.pending).toMatchObject([
         {
           rule: t,
           proofDetail:
@@ -506,7 +523,7 @@ describe('ExceptionProcessor', () => {
           missing: [],
         },
       ]);
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         { ruleId: 'S', version: 1, kind: 'substitute', affected: [{ ruleId: 'T' }] },
       ]);
     });
@@ -517,7 +534,7 @@ describe('ExceptionProcessor', () => {
       const b = carrier('B', 5000, [substitute(['T'], { rate: 'x' })]);
       const result = processor.apply([t, a, b], 'throw');
       expect(result.skipped).toEqual([]);
-      expect(result.pending).toEqual([
+      expect(result.pending).toMatchObject([
         {
           rule: t,
           proofDetail:
@@ -544,7 +561,7 @@ describe('ExceptionProcessor', () => {
           detail: 'inhibited by I@1',
         },
       ]);
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         { ruleId: 'S', version: 1, kind: 'substitute', affected: [] },
         { ruleId: 'I', version: 1, kind: 'inhibit', affected: [{ ruleId: 'T' }] },
       ]);
@@ -566,7 +583,7 @@ describe('ExceptionProcessor', () => {
             detail: 'inhibited by X@1',
           },
         ]);
-        expect(result.applied).toEqual([
+        expect(result.applied).toMatchObject([
           { ruleId: 'X', version: 1, kind: 'inhibit', affected: [{ ruleId: 'T' }] },
           { ruleId: 'A', version: 1, kind: 'substitute', affected: [] },
           { ruleId: 'B', version: 1, kind: 'substitute', affected: [] },
@@ -630,7 +647,7 @@ describe('ExceptionProcessor', () => {
           detail: 'tied with A@1 at priority 5000; the lowest id@version wins',
         },
       ]);
-      expect(expected.applied).toEqual([
+      expect(expected.applied).toMatchObject([
         { ruleId: 'A', version: 1, kind: 'substitute', affected: [{ ruleId: 'T' }] },
       ]);
       for (const order of permutations([t, a, b])) {
@@ -676,7 +693,7 @@ describe('ExceptionProcessor', () => {
           },
         ],
       ]);
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         {
           ruleId: 'SC',
           version: 1,
@@ -696,7 +713,7 @@ describe('ExceptionProcessor', () => {
         declaration: DEFAULT_OUTPUT_DECLARATION,
       });
       expect(Object.hasOwn(result.shortCircuits.get('value')!, 'reason')).toBe(false);
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         { ruleId: 'SC', version: 1, kind: 'shortCircuit', output: 'value', affected: [] },
       ]);
     });
@@ -743,7 +760,7 @@ describe('ExceptionProcessor', () => {
           detail: 'output riskLevel short-circuited by SC-high@1',
         },
       ]);
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         {
           ruleId: 'SC-high',
           version: 1,
@@ -790,7 +807,7 @@ describe('ExceptionProcessor', () => {
           detail: 'output riskLevel short-circuited by SC@1; also inhibited by I@1',
         },
       ]);
-      expect(result.applied).toEqual([
+      expect(result.applied).toMatchObject([
         {
           ruleId: 'SC',
           version: 1,
@@ -852,13 +869,22 @@ describe('ExceptionProcessor', () => {
           detail: 'output riskLevel short-circuited by sc-a@1',
         },
       ]);
-      expect(expected.applied).toEqual([
+      expect(expected.applied).toMatchObject([
         {
           ruleId: 'sc-a',
           version: 1,
           kind: 'shortCircuit',
           output: 'riskLevel',
           affected: [{ ruleId: 'R1' }],
+        },
+        {
+          ruleId: 'sc-b',
+          version: 1,
+          kind: 'shortCircuit',
+          output: 'riskLevel',
+          affected: [],
+          status: 'conflict',
+          stratum: 0,
         },
       ]);
       for (const order of permutations([a, b, r1, v])) {
@@ -878,7 +904,7 @@ describe('ExceptionProcessor', () => {
       expect(result.rules).toEqual([r1]);
       expect(result.shortCircuits.size).toBe(0);
       expect(result.skipped).toEqual([]);
-      expect(result.pending).toEqual([
+      expect(result.pending).toMatchObject([
         {
           rule: sc,
           proofDetail:
@@ -903,7 +929,7 @@ describe('ExceptionProcessor', () => {
       const bad = carrier('SC', 9000, [{ kind: 'shortCircuit', output: 'value', value: 'x' }]);
       const refused = processor.apply([bad], 'throw');
       expect(refused.skipped).toEqual([]);
-      expect(refused.pending).toEqual([
+      expect(refused.pending).toMatchObject([
         {
           rule: bad,
           proofDetail:
@@ -925,7 +951,7 @@ describe('ExceptionProcessor', () => {
       ]);
       const result = processor.apply([sc], 'throw');
       expect(result.skipped).toEqual([]);
-      expect(result.pending).toEqual([
+      expect(result.pending).toMatchObject([
         {
           rule: sc,
           proofDetail:
@@ -948,7 +974,7 @@ describe('ExceptionProcessor', () => {
       const n1 = makeRule({ id: 'N1', model: 'm', output: 'riskLevel' });
       const result = processor.apply([n1, sc, r1], 'throw');
       expect(result.skipped).toEqual([]);
-      expect(result.pending).toEqual([
+      expect(result.pending).toMatchObject([
         {
           rule: sc,
           proofDetail:
@@ -984,7 +1010,7 @@ describe('ExceptionProcessor', () => {
         'R1:SHORT_CIRCUITED',
         'R2:SHORT_CIRCUITED',
       ]);
-      expect(expected.applied).toEqual([
+      expect(expected.applied).toMatchObject([
         { ruleId: 'C', version: 1, kind: 'inhibit', affected: [{ ruleId: 'A' }] },
         { ruleId: 'S1', version: 1, kind: 'substitute', affected: [{ ruleId: 'B' }] },
         { ruleId: 'S2', version: 1, kind: 'substitute', affected: [{ ruleId: 'B' }] },
@@ -1040,7 +1066,7 @@ describe('ExceptionProcessor short-circuits on decimal outputs (R38)', () => {
       expect(result.shortCircuits.size).toBe(0);
       expect(result.rules).toEqual([amount]);
       expect(result.skipped).toEqual([]);
-      expect(result.pending).toEqual([
+      expect(result.pending).toMatchObject([
         {
           rule: sc,
           proofDetail:

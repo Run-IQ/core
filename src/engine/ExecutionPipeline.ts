@@ -573,16 +573,6 @@ export class ExecutionPipeline {
     return { limits: this.limits, budget: this.budget, deadline: this.deadline };
   }
 
-  /** Marks the outputs of rules that became pending after the pipeline ran (R32). */
-  markLate(
-    outputs: Record<string, DecisionOutput>,
-    pendingRules: ReadonlyArray<PendingRule>,
-  ): Record<string, DecisionOutput> {
-    const map = new Map(Object.entries(outputs));
-    this.markUndetermined(map, pendingRules, []);
-    return Object.fromEntries([...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-  }
-
   private markUndetermined(
     outputs: Map<string, DecisionOutput>,
     pendingRules: ReadonlyArray<PendingRule>,

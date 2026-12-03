@@ -43,12 +43,10 @@ import { EVALUATE_OPTION_NAMES } from '../types/options.js';
 import type { EvaluateOptions } from '../types/options.js';
 import { RuleFilter } from './RuleFilter.js';
 import { RuleValidator } from '../security/RuleValidator.js';
-import { DominanceResolver } from './DominanceResolver.js';
 import { ExceptionProcessor } from './ExceptionProcessor.js';
 import { ExecutionPipeline } from './ExecutionPipeline.js';
 import { compareByPriorityThenIdentity, compareRuleIdentity } from './resolveTie.js';
 import { comparePointers } from '@run-iq/spec';
-import { guardDominants, releaseDominated } from './dominanceGuard.js';
 import { TraceBuilder } from './TraceBuilder.js';
 import { PluginSandbox } from '../security/PluginSandbox.js';
 import { SnapshotManager } from '../snapshot/SnapshotManager.js';
@@ -156,7 +154,6 @@ export class PPEEngine {
   readonly #modelRegistry: ModelRegistry;
   readonly #pluginRegistry: PluginRegistry;
   readonly #dslRegistry: DSLRegistry;
-  readonly #dominanceResolver: DominanceResolver;
   readonly #sandbox: PluginSandbox;
   readonly #snapshotManager: SnapshotManager;
   readonly #plugins: readonly PluginHandle[];
@@ -189,7 +186,6 @@ export class PPEEngine {
       this.#sandbox = new PluginSandbox(config.timeout.hook ?? 500, config.timeout.dsl ?? 100);
 
       this.#onChecksumMismatch = config.onChecksumMismatch ?? 'throw';
-      this.#dominanceResolver = new DominanceResolver();
 
       this.#snapshotManager = new SnapshotManager(
         this.#dryRun ? null : (config.snapshot ?? null),
@@ -644,20 +640,12 @@ export class PPEEngine {
       allPending,
     );
     allSkipped.push(...exceptionResult.skipped);
-    allPending.push(...exceptionResult.pending);
+    replacePending(allPending, exceptionResult.pending);
 
-    // Step 7: Dominance resolution
-    const dominants = guardDominants(exceptionResult.rules, allPending);
-    allPending.push(...dominants.pending);
-    const { kept: resolvedRules, skipped: dominanceSkipped } = this.#dominanceResolver.resolve(
-      dominants.rules,
-      this.#conflictMode,
-    );
-    allSkipped.push(...dominanceSkipped);
-
-    // Step 8: Execution and combination, output by output
+    // Step 7: Execution and combination, output by output. Settlement already decided which
+    // rules are live, skipped or pending, so no second dominance pass is allowed here.
     const pipelineResult = executionPipeline.execute(
-      resolvedRules,
+      exceptionResult.rules,
       currentInput,
       traceBuilder,
       exceptionResult.shortCircuits,
@@ -667,23 +655,8 @@ export class PPEEngine {
       filterResult.modelReads,
       exceptionResult.substituted,
     );
-    allPending.push(...pipelineResult.pending);
-    // A dominator that ended pending in execution leaves the rule below it pending, never
-    // dominated by a rule that is not in force (R32, one level).
-    const late = releaseDominated(
-      [...allSkipped, ...pipelineResult.skipped],
-      pipelineResult.pending,
-    );
-    allSkipped.length = 0;
-    allSkipped.push(...late.skipped);
-    allPending.push(...late.pending);
-    const finalOutputs =
-      late.pending.length === 0
-        ? pipelineResult.outputs
-        : (executionPipeline.markLate(
-            pipelineResult.outputs,
-            late.pending,
-          ) as typeof pipelineResult.outputs);
+    replacePending(allPending, pipelineResult.pending);
+    const finalOutputs = pipelineResult.outputs;
     // Every stage lists its own exclusions; the decision lists them by id@version, whatever the
     // order of the rules (the sort is stable: a rule's stages keep their order).
     const skippedRules = [...allSkipped].sort((a, b) => compareRuleIdentity(a.rule, b.rule));
@@ -710,8 +683,7 @@ export class PPEEngine {
         compareByPriorityThenIdentity,
       ),
       skippedRules,
-      // 9M1 (R4): the engine writes no pending rule and no undeclared read yet (sub-PR 2 and 4); the
-      // lists are always there, frozen, so that `afterEvaluate` cannot add to them.
+      // The lists are always present and frozen, so that `afterEvaluate` cannot add to them.
       pendingRules: Object.freeze(
         [...allPending].sort((a, b) => compareRuleIdentity(a.rule, b.rule)),
       ),
@@ -738,7 +710,11 @@ export class PPEEngine {
         ],
       ),
       trace,
-      diagnostics: [...filterResult.diagnostics, ...hookDiagnostics],
+      diagnostics: [
+        ...filterResult.diagnostics,
+        ...exceptionResult.diagnostics,
+        ...hookDiagnostics,
+      ],
       // The absent reads of the conditions, and the pointers every pending `UNDETERMINED` rule
       // names (a model's own, R40 and R41): sorted, unique (R46).
       missingFacts: Object.freeze(
@@ -816,6 +792,13 @@ export class PPEEngine {
     // Step 11: Return the result; spec dropped `snapshotId`, the proof replaces it
     return result;
   }
+}
+
+function replacePending(target: PendingRule[], additions: readonly PendingRule[]): void {
+  const byRule = new Map<Rule, PendingRule>(target.map((entry) => [entry.rule, entry]));
+  for (const entry of additions) byRule.set(entry.rule, entry);
+  target.length = 0;
+  target.push(...byRule.values());
 }
 
 type HookName = 'beforeEvaluate' | 'afterEvaluate';

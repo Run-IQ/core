@@ -349,6 +349,58 @@ describe('R32: more of the interim guard', () => {
       mk('B', 1000, { dsl: 'reads', value: {} }),
     ]);
     expect(lower.pendingRules.map((p) => p.rule.id)).toEqual(['B']);
-    expect(lower.skippedRules.map((s) => [s.rule.id, s.reason])).toEqual([]);
+    expect(lower.skippedRules.map((s) => [s.rule.id, s.reason])).toEqual([['B', 'DOMINATED']]);
+  });
+
+  it('a lower-priority pending short circuit does not unsettle a higher one', async () => {
+    const high = makeRule({
+      id: 'high',
+      model: EXCEPTION_MODEL,
+      priority: 3000,
+      exceptions: [{ kind: 'shortCircuit', output: 'value', value: 9 }],
+    } as never);
+    const low = makeRule({
+      id: 'low',
+      model: EXCEPTION_MODEL,
+      priority: 1000,
+      condition: { dsl: 'reads', value: {} },
+      exceptions: [{ kind: 'shortCircuit', output: 'value', value: 3 }],
+    } as never);
+
+    const result = await run(engine([plain], [reads]), [high, low]);
+
+    expect(result.outputs['value']).toMatchObject({ status: 'determined', value: 9 });
+    expect(result.pendingRules.find((pending) => pending.rule.id === 'low')).toMatchObject({
+      reason: 'UNDETERMINED',
+      fired: false,
+      shortCircuits: ['value'],
+    });
+  });
+
+  it('an equal-priority pending short circuit keeps the output undetermined', async () => {
+    const high = makeRule({
+      id: 'high-equal',
+      model: EXCEPTION_MODEL,
+      priority: 2000,
+      exceptions: [{ kind: 'shortCircuit', output: 'value', value: 9 }],
+    } as never);
+    const equal = makeRule({
+      id: 'equal-pending',
+      model: EXCEPTION_MODEL,
+      priority: 2000,
+      condition: { dsl: 'reads', value: {} },
+      exceptions: [{ kind: 'shortCircuit', output: 'value', value: 3 }],
+    } as never);
+
+    const result = await run(engine([plain], [reads]), [high, equal]);
+
+    expect(result.outputs['value']).toMatchObject({ status: 'undetermined' });
+    expect(
+      result.pendingRules.find((pending) => pending.rule.id === 'equal-pending'),
+    ).toMatchObject({
+      reason: 'UNDETERMINED',
+      fired: false,
+      shortCircuits: ['value'],
+    });
   });
 });
