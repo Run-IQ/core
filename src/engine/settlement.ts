@@ -593,14 +593,13 @@ function buildIndex(
     }
     groupInfos.set(name, { levels: groupLevels, beaten });
   }
-  for (const rule of ordered) {
-    const name = groupOf(rule);
-    const group = name === undefined ? undefined : groupInfos.get(name);
-    if (group !== undefined) {
-      (ruleNodes.get(rule) as RuleNodes).beaten = group.beaten.get(rule) as TruthNode;
+  for (const group of groupInfos.values()) {
+    for (const level of group.levels) {
+      for (const rule of level.members) {
+        (ruleNodes.get(rule) as RuleNodes).beaten = group.beaten.get(rule) as TruthNode;
+      }
     }
   }
-
   for (const rule of ordered) {
     const nodes = ruleNodes.get(rule) as RuleNodes;
     const inhibitors = inhibitedBy.get(rule) ?? [];
@@ -732,9 +731,12 @@ function cycleOf(index: SettlementIndex, metrics: SettlementMetrics): readonly R
         }
       }
     }
+    // A dependency cycle in this graph always includes a carrier's force, fire, and effect
+    // nodes, so a two-node component cannot be produced by these dependencies.
     const hasBackEdge =
-      component.length > 1 ||
-      (component[0] as TruthNode).dependencies.includes(component[0] as TruthNode);
+      component.length > 2 ||
+      (component.length === 1 &&
+        (component[0] as TruthNode).dependencies.includes(component[0] as TruthNode));
     if (hasBackEdge) {
       for (const node of component) {
         if (node.owner !== undefined && index.carrierSet.has(node.owner)) cyclic.add(node.owner);
