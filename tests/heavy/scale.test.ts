@@ -58,6 +58,29 @@ describe('9M2 stratification index', () => {
     expect(metrics.steps).toBeLessThan(100_000);
     expect(performance.now() - start).toBeLessThan(5_000);
   }, 30_000);
+
+  it('indexes 8,000 substitutions of one key under the written budget', () => {
+    const rules = [
+      makeRule({ id: 'target', model: 'm', priority: 1 }),
+      ...Array.from({ length: 8_000 }, (_, index) =>
+        makeRule({
+          id: `carrier-${index}`,
+          model: '@run-iq/exception',
+          priority: 100,
+          exceptions: [
+            {
+              kind: 'substitute',
+              targets: { ids: ['target'] },
+              params: { rate: index },
+            },
+          ],
+        }),
+      ),
+    ];
+    const start = performance.now();
+    expect(findStratificationCycle(rules)).toBeUndefined();
+    expect(performance.now() - start).toBeLessThan(5_000);
+  }, 30_000);
 });
 
 describe('maxRules (100 000): the rules of one evaluation', () => {

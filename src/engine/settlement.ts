@@ -141,7 +141,6 @@ interface SettlementIndex {
   readonly inhibitedBy: ReadonlyMap<Rule, readonly Rule[]>;
   readonly substitutedBy: ReadonlyMap<Rule, readonly Rule[]>;
   readonly holds: ReadonlyMap<Rule, readonly Rule[]>;
-  readonly conflictBy: ReadonlyMap<Rule, readonly Rule[]>;
   readonly groups: ReadonlyMap<string, GroupInfo>;
   readonly nodes: readonly TruthNode[];
   readonly ruleNodes: ReadonlyMap<Rule, RuleNodes>;
@@ -153,12 +152,6 @@ function addToMap<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const values = map.get(key);
   if (values === undefined) map.set(key, [value]);
   else values.push(value);
-}
-
-function addUnique<K, V>(map: Map<K, Set<V>>, key: K, value: V): void {
-  const values = map.get(key);
-  if (values === undefined) map.set(key, new Set([value]));
-  else values.add(value);
 }
 
 function createNodeFactory(): {
@@ -252,6 +245,7 @@ function bucketForSelector(
   selector: RuleSelector,
   carrier: Rule,
   indexes: ReturnType<typeof indexOfRules>,
+  metrics: SettlementMetrics,
 ): readonly Rule[] | undefined {
   const buckets: Rule[][] = [];
   const own = carrier.ruleSet ?? LOCAL_RULE_SET;
@@ -264,7 +258,10 @@ function bucketForSelector(
     const bucket = new Set<Rule>();
     for (const value of values) {
       const key = qualifyNames ? qualified(own, value) : value;
-      for (const rule of index.get(key) ?? []) bucket.add(rule);
+      for (const rule of index.get(key) ?? []) {
+        metrics.steps += 1;
+        bucket.add(rule);
+      }
     }
     buckets.push([...bucket]);
   };
@@ -289,41 +286,24 @@ function selectedTargets(
   exception: Extract<RuleException, { kind: 'inhibit' | 'substitute' }>,
   rules: readonly Rule[],
   indexes: ReturnType<typeof indexOfRules>,
+  metrics: SettlementMetrics,
 ): Rule[] {
-  const candidates = bucketForSelector(exception.targets, carrier, indexes) ?? rules;
-  return candidates.filter(
-    (target) =>
+  const candidates = bucketForSelector(exception.targets, carrier, indexes, metrics) ?? rules;
+  return candidates.filter((target) => {
+    metrics.steps += 1;
+    return (
       target !== carrier &&
       !(exception.kind === 'substitute' && target.model === EXCEPTION_MODEL) &&
-      matchesRuleSelector(target, exception.targets, carrier),
-  );
-}
-
-function addRivalsForRules(
-  rivalSets: Map<Rule, Set<Rule>>,
-  rules: readonly Rule[],
-  isRival: (a: Rule, b: Rule) => boolean,
-): void {
-  const byPriority = new Map<number, Rule[]>();
-  for (const rule of rules) addToMap(byPriority, rule.priority, rule);
-  for (const candidates of byPriority.values()) {
-    for (let left = 0; left < candidates.length; left += 1) {
-      for (let right = left + 1; right < candidates.length; right += 1) {
-        const a = candidates[left] as Rule;
-        const b = candidates[right] as Rule;
-        if (isRival(a, b)) {
-          addUnique(rivalSets, a, b);
-          addUnique(rivalSets, b, a);
-        }
-      }
-    }
-  }
+      matchesRuleSelector(target, exception.targets, carrier)
+    );
+  });
 }
 
 function buildIndex(
   rules: readonly Rule[],
   conditions: ReadonlyMap<Rule, SettlementTruth> = new Map(),
   failures: ReadonlySet<Rule> = new Set(),
+  metrics: SettlementMetrics = { steps: 0 },
 ): SettlementIndex {
   const factory = createNodeFactory();
   const zero = factory.constant(0);
@@ -337,6 +317,11 @@ function buildIndex(
   const subClaims = new Map<Rule, SubstitutionClaim[]>();
   const shortCircuits = new Map<string, Rule[]>();
   const ruleNodes = new Map<Rule, RuleNodes>();
+  const conflictReads = new Map<Rule, TruthNode[]>();
+
+  const effectOf = (rule: Rule): TruthNode =>
+    (ruleNodes.get(rule) as RuleNodes).effect as TruthNode;
+  const fireOf = (rule: Rule): TruthNode => (ruleNodes.get(rule) as RuleNodes).fire as TruthNode;
 
   for (const rule of ordered) {
     const condition = factory.constant(conditions.get(rule));
@@ -359,10 +344,14 @@ function buildIndex(
   for (const carrier of carriers) {
     for (const exception of exceptionsOf(carrier)) {
       if (exception.kind === 'shortCircuit') {
-        addToMap(shortCircuits, exception.output, carrier);
+        addToMap(
+          shortCircuits,
+          qualified(carrier.ruleSet ?? LOCAL_RULE_SET, exception.output),
+          carrier,
+        );
         continue;
       }
-      for (const target of selectedTargets(carrier, exception, ordered, indexes)) {
+      for (const target of selectedTargets(carrier, exception, ordered, indexes, metrics)) {
         if (exception.kind === 'inhibit') {
           addToMap(inhibitedTargets, carrier, target);
           addToMap(inhibitedBy, target, carrier);
@@ -381,27 +370,91 @@ function buildIndex(
     }
   }
 
-  const rivalSets = new Map<Rule, Set<Rule>>();
+  const linkSubstitutionRivals = (
+    entries: readonly { carrier: Rule; classKey: string }[],
+  ): void => {
+    metrics.steps += 1;
+    if (entries.length < 2) return;
+    const middle = Math.floor(entries.length / 2);
+    const left = entries.slice(0, middle);
+    const right = entries.slice(middle);
+    const leftByClass = new Map<string, TruthNode[]>();
+    for (const entry of left) {
+      metrics.steps += 1;
+      addToMap(leftByClass, entry.classKey, fireOf(entry.carrier));
+    }
+    const classes = [...leftByClass.keys()];
+    const classNodes = classes.map((classKey) => {
+      metrics.steps += 1;
+      return { classKey, node: orNode(factory, leftByClass.get(classKey) as TruthNode[], zero) };
+    });
+    const beforeClass: TruthNode[] = [];
+    let prefix = zero;
+    for (const entry of classNodes) {
+      beforeClass.push(prefix);
+      prefix = orNode(factory, [prefix, entry.node], zero);
+      metrics.steps += 1;
+    }
+    const afterClass: TruthNode[] = new Array(classNodes.length).fill(zero);
+    let suffix = zero;
+    for (let index = classNodes.length - 1; index >= 0; index -= 1) {
+      afterClass[index] = suffix;
+      suffix = orNode(factory, [classNodes[index]!.node, suffix], zero);
+      metrics.steps += 1;
+    }
+    const rivalSources = new Map<string, TruthNode>();
+    for (let index = 0; index < classNodes.length; index += 1) {
+      rivalSources.set(
+        classNodes[index]!.classKey,
+        orNode(factory, [beforeClass[index] as TruthNode, afterClass[index] as TruthNode], zero),
+      );
+      metrics.steps += 1;
+    }
+    for (const entry of right) {
+      const source = rivalSources.get(entry.classKey) ?? prefix;
+      if (source !== zero) {
+        addToMap(conflictReads, entry.carrier, source);
+        metrics.steps += 1;
+      }
+    }
+    linkSubstitutionRivals(left);
+    linkSubstitutionRivals(right);
+  };
+
   for (const claims of subClaims.values()) {
     const byKey = new Map<string, SubstitutionClaim[]>();
     for (const claim of claims) addToMap(byKey, claim.key, claim);
-    for (const sameKey of byKey.values()) {
-      addRivalsForRules(
-        rivalSets,
-        sameKey.map((claim) => claim.carrier),
-        (a, b) => {
-          const left = sameKey.find((claim) => claim.carrier === a);
-          const right = sameKey.find((claim) => claim.carrier === b);
-          return left !== undefined && right !== undefined && left.value !== right.value;
-        },
-      );
+    for (const claimsForKey of byKey.values()) {
+      const byPriority = new Map<number, Map<Rule, Set<string>>>();
+      for (const claim of claimsForKey) {
+        let claimants = byPriority.get(claim.carrier.priority);
+        if (claimants === undefined) {
+          claimants = new Map();
+          byPriority.set(claim.carrier.priority, claimants);
+        }
+        let values = claimants.get(claim.carrier);
+        if (values === undefined) {
+          values = new Set();
+          claimants.set(claim.carrier, values);
+        }
+        values.add(claim.value);
+        metrics.steps += 1;
+      }
+      for (const claimants of byPriority.values()) {
+        const entries = [...claimants.entries()]
+          .sort(([left], [right]) => compareByPriorityThenIdentity(left, right))
+          .map(([carrier, values]) => ({
+            carrier,
+            classKey:
+              values.size === 1
+                ? `value:${[...values][0] as string}`
+                : `carrier:${identityLabel(carrier)}`,
+          }));
+        linkSubstitutionRivals(entries);
+      }
     }
   }
 
-  const effectOf = (rule: Rule): TruthNode =>
-    (ruleNodes.get(rule) as RuleNodes).effect as TruthNode;
-  const fireOf = (rule: Rule): TruthNode => (ruleNodes.get(rule) as RuleNodes).fire as TruthNode;
-  const conflictReads = new Map<Rule, TruthNode[]>();
   for (const claimants of shortCircuits.values()) {
     const byPriority = new Map<number, Rule[]>();
     for (const claimant of new Set(claimants)) addToMap(byPriority, claimant.priority, claimant);
@@ -425,18 +478,12 @@ function buildIndex(
     );
   }
 
-  const conflictBy = new Map<Rule, Rule[]>();
   for (const carrier of carriers) {
-    const rivals = [...(rivalSets.get(carrier) ?? [])]
-      .filter((other) => before(other, carrier))
-      .sort(compareByPriorityThenIdentity);
-    const conflicts = [
-      ...(inhibitedTargets.get(carrier) ?? []).filter(
-        (target) => carrierSet.has(target) && before(target, carrier),
-      ),
-      ...rivals,
-    ];
-    conflictBy.set(carrier, [...new Set(conflicts)].sort(compareByPriorityThenIdentity));
+    for (const target of inhibitedTargets.get(carrier) ?? []) {
+      if (carrierSet.has(target) && before(target, carrier)) {
+        addToMap(conflictReads, carrier, fireOf(target));
+      }
+    }
   }
 
   const groups = new Map<string, Rule[]>();
@@ -572,8 +619,7 @@ function buildIndex(
     }
     const carrier = carrierSet.has(rule);
     if (carrier) {
-      const conflicts = conflictBy.get(rule) ?? [];
-      const conflictSources = [...(conflictReads.get(rule) ?? []), ...conflicts.map(fireOf)];
+      const conflictSources = conflictReads.get(rule) ?? [];
       const conflictNode = nodes.conflict as TruthNode;
       factory.configure(conflictNode, conflictSources, () =>
         truthOr(conflictSources.map((source) => source.value)),
@@ -633,7 +679,6 @@ function buildIndex(
     inhibitedBy,
     substitutedBy,
     holds,
-    conflictBy,
     groups: groupInfos,
     nodes: factory.nodes,
     ruleNodes,
@@ -713,7 +758,7 @@ export function findStratificationCycle(
   rules: readonly Rule[],
   metrics: SettlementMetrics = { steps: 0 },
 ): readonly Rule[] | undefined {
-  return cycleOf(buildIndex(rules), metrics);
+  return cycleOf(buildIndex(rules, new Map(), new Set(), metrics), metrics);
 }
 
 export function staticCycle(rules: readonly Rule[]): boolean {
@@ -761,6 +806,7 @@ export function settle(
     inputs.map((input) => input.rule),
     conditions,
     failures,
+    metrics,
   );
   const queue = index.nodes.filter((node) => !node.constant);
   const queued = new Set(queue);

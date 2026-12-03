@@ -96,16 +96,23 @@ describe('stratification', () => {
   it('does not refuse a cycle that includes a rule outside its date window', async () => {
     const active = makeRule({
       id: 'active',
-      model: EXCEPTION_MODEL,
-      exceptions: [{ kind: 'inhibit', targets: { ids: ['inactive'] } }],
+      model: 'm',
+      priority: 200,
+      dominanceGroup: 'g',
     });
     const inactive = makeRule({
       id: 'inactive',
       model: EXCEPTION_MODEL,
+      priority: 100,
+      dominanceGroup: 'g',
       effectiveFrom: new Date('2030-01-01'),
       exceptions: [{ kind: 'inhibit', targets: { ids: ['active'] } }],
     });
-    const engine = new PPEEngine({ plugins: [new StubPlugin('test')], dsls: [], strict: false });
+    const engine = new PPEEngine({
+      plugins: [new StubPlugin('test', [new StubModel('m')])],
+      dsls: [],
+      strict: false,
+    });
 
     await expect(engine.evaluate([active, inactive], makeInput())).resolves.toMatchObject({
       skippedRules: [

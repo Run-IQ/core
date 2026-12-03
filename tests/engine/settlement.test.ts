@@ -97,6 +97,37 @@ describe('settlement', () => {
     expect(settle([{ rule: carrier, c: 1 }]).states.get(carrier)).toEqual({ state: 'live' });
   });
 
+  it.each(['inhibit', 'substitute'] as const)(
+    'does not let a non-exception carrier select itself through a %s selector',
+    (kind) => {
+      const dominant = makeRule({
+        id: 'dominant',
+        model: 'm',
+        priority: 200,
+        dominanceGroup: 'g',
+      });
+      const carrier = makeRule({
+        id: 'carrier',
+        model: 'm',
+        priority: 100,
+        dominanceGroup: 'g',
+        tags: ['marked'],
+        exceptions:
+          kind === 'inhibit'
+            ? [{ kind: 'inhibit', targets: { tags: ['marked'] } }]
+            : [{ kind: 'substitute', targets: { tags: ['marked'] }, params: { rate: 1 } }],
+      });
+
+      expect(staticCycle([dominant, carrier])).toBe(false);
+      expect(
+        settle([
+          { rule: dominant, c: undefined },
+          { rule: carrier, c: 1 },
+        ]).states.get(carrier),
+      ).toMatchObject({ state: 'pending', reason: 'PENDING_DOMINANT', winner: dominant });
+    },
+  );
+
   it('does not select an exception rule through an outputs selector', () => {
     const carrier = makeRule({
       id: 'carrier',
@@ -406,6 +437,78 @@ describe('settlement', () => {
     expect(result.fire.get(b)).toBe(0);
   });
 
+  it('treats a carrier with two values for one substitution key as a rival', () => {
+    const a = makeRule({
+      id: 'a',
+      model: EXCEPTION_MODEL,
+      priority: 100,
+      exceptions: [
+        { kind: 'substitute', targets: { ids: ['target'] }, params: { rate: 1 } },
+        { kind: 'substitute', targets: { ids: ['target'] }, params: { rate: 2 } },
+      ],
+    });
+    const b = makeRule({
+      id: 'b',
+      model: EXCEPTION_MODEL,
+      priority: 100,
+      exceptions: [{ kind: 'substitute', targets: { ids: ['target'] }, params: { rate: 1 } }],
+    });
+    const target = makeRule({ id: 'target', model: 'm' });
+    const result = settle([
+      { rule: b, c: 1 },
+      { rule: a, c: 1 },
+      { rule: target, c: 1 },
+    ]);
+
+    expect(result.fire.get(a)).toBe(1);
+    expect(result.fire.get(b)).toBe(0);
+    expect(result.states.get(b)).toEqual({ state: 'out', reason: 'RULE_CONFLICT' });
+  });
+
+  it('qualifies short-circuit outputs by the carrier rule set', () => {
+    const local = makeRule({
+      id: 'local',
+      model: EXCEPTION_MODEL,
+      priority: 100,
+      exceptions: [{ kind: 'shortCircuit', output: 'x', value: 1 }],
+    });
+    const pack = makeRule({
+      id: 'pack',
+      model: EXCEPTION_MODEL,
+      ruleSet: 'p',
+      priority: 100,
+      exceptions: [{ kind: 'shortCircuit', output: 'x', value: 2 }],
+    });
+    const separate = settle([
+      { rule: local, c: 1 },
+      { rule: pack, c: 1 },
+    ]);
+    expect(separate.fire.get(local)).toBe(1);
+    expect(separate.fire.get(pack)).toBe(1);
+
+    const qualifiedLocal = makeRule({
+      id: 'local',
+      model: EXCEPTION_MODEL,
+      ruleSet: 'p',
+      priority: 100,
+      exceptions: [{ kind: 'shortCircuit', output: 'x', value: 1 }],
+    });
+    const qualified = makeRule({
+      id: 'qualified',
+      model: EXCEPTION_MODEL,
+      ruleSet: 'p',
+      priority: 100,
+      exceptions: [{ kind: 'shortCircuit', output: 'p:x', value: 2 }],
+    });
+    const same = settle([
+      { rule: qualifiedLocal, c: 1 },
+      { rule: qualified, c: 1 },
+    ]);
+    expect(same.fire.get(qualifiedLocal)).toBe(1);
+    expect(same.fire.get(qualified)).toBe(0);
+    expect(same.states.get(qualified)).toEqual({ state: 'out', reason: 'RULE_CONFLICT' });
+  });
+
   it('keeps substitutions with different keys out of the rival relation', () => {
     const a = makeRule({
       id: 'a',
@@ -447,6 +550,63 @@ describe('settlement', () => {
       winner: high,
     });
   });
+
+  it('names the other unknown member as the pending dominant winner', () => {
+    const first = makeRule({ id: 'a', model: 'm', priority: 100, dominanceGroup: 'g' });
+    const second = makeRule({ id: 'b', model: 'm', priority: 100, dominanceGroup: 'g' });
+    const result = settle(
+      [
+        { rule: second, c: 1 },
+        { rule: first, c: 1 },
+      ],
+      new Set([first, second]),
+    );
+
+    expect(result.states.get(first)).toEqual({
+      state: 'pending',
+      reason: 'PENDING_DOMINANT',
+      winner: second,
+    });
+    expect(result.states.get(second)).toEqual({
+      state: 'pending',
+      reason: 'PENDING_DOMINANT',
+      winner: first,
+    });
+  });
+
+  it('counts indexed substitution-rival work near n log n', () => {
+    const build = (size: number): Rule[] => [
+      makeRule({ id: 'target', model: 'm', priority: 1 }),
+      ...Array.from({ length: size }, (_, index) =>
+        makeRule({
+          id: `carrier-${index}`,
+          model: EXCEPTION_MODEL,
+          priority: 100,
+          exceptions: [
+            {
+              kind: 'substitute',
+              targets: { ids: ['target'] },
+              params: { rate: index },
+            },
+          ],
+        }),
+      ),
+    ];
+    const work = (size: number): number => {
+      const metrics: SettlementMetrics = { steps: 0 };
+      expect(findStratificationCycle(build(size), metrics)).toBeUndefined();
+      return metrics.steps;
+    };
+
+    const start = performance.now();
+    const fourHundred = work(400);
+    const eightHundred = work(800);
+    const sixteenHundred = work(1_600);
+    expect(eightHundred).toBeLessThanOrEqual(fourHundred * 2.5);
+    expect(sixteenHundred).toBeLessThanOrEqual(eightHundred * 2.5);
+    expect(sixteenHundred).toBeGreaterThan(50_000);
+    expect(performance.now() - start).toBeLessThan(5_000);
+  }, 20_000);
 
   it('does not mark a fired carrier inhibited by a later carrier', () => {
     const fired = makeRule({
@@ -575,6 +735,7 @@ describe('settlement', () => {
 
   it('matches the independent reference and oracle on 4,000 seeded sets', () => {
     let seed = 5;
+    let multiClaimSets = 0;
     const rnd = (n: number): number => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return Math.floor((seed / 4294967296) * n);
@@ -660,7 +821,7 @@ describe('settlement', () => {
     };
 
     for (let i = 0; i < 4_000; i += 1) {
-      const count = 2 + rnd(5);
+      const count = 3 + rnd(4);
       const ids = 'ABCDEF'.slice(0, count).split('');
       const references: ReferenceRule[] = ids.map((id) => ({
         id,
@@ -682,6 +843,26 @@ describe('settlement', () => {
                 },
           );
         }
+      }
+      if (i % 4 === 0) {
+        const first = references[0] as ReferenceRule;
+        const target = references[1] as ReferenceRule;
+        const second = references[2] as ReferenceRule;
+        first.cond = true;
+        delete first.group;
+        first.prio = 2;
+        first.exc = [
+          { kind: 'sub', t: [target.id], v: 0 },
+          { kind: 'sub', t: [target.id], v: 1 },
+        ];
+        target.cond = true;
+        delete target.group;
+        target.exc = [];
+        second.cond = true;
+        delete second.group;
+        second.prio = 2;
+        second.exc = [{ kind: 'sub', t: [target.id], v: 0 }];
+        multiClaimSets += 1;
       }
       const actualRules = references.map(toRule);
       const expectedCycle = referenceStaticCycle(references);
@@ -831,5 +1012,6 @@ describe('settlement', () => {
         [...actual.states].map(([rule, state]) => [rule.id, state]),
       );
     }
+    expect(multiClaimSets).toBe(1_000);
   }, 20_000);
 });
