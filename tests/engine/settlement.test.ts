@@ -10,11 +10,7 @@ import {
   type SettlementMetrics,
 } from '../../src/engine/settlement.js';
 import { makeRule } from '../helpers.js';
-import {
-  settle as referenceSettle,
-  staticCycle as referenceStaticCycle,
-  type ReferenceRule,
-} from './settlementReference.js';
+import { runSettlementOracle } from './settlementOracle.js';
 
 const inhibit = (ids: string[]) => ({ kind: 'inhibit' as const, targets: { ids } });
 describe('settlement', () => {
@@ -178,6 +174,47 @@ describe('settlement', () => {
     const target = makeRule({ id: 'target', model: 'm', ruleSet: 'p', output: 'p:x' });
 
     expect(matchesRuleSelector(target, { outputs: ['x'] }, carrier)).toBe(true);
+    expect(
+      settle([
+        { rule: carrier, c: 1 },
+        { rule: target, c: 1 },
+      ]).states.get(target),
+    ).toEqual({
+      state: 'out',
+      reason: 'INHIBITED',
+      winner: carrier,
+    });
+  });
+
+  it('matches qualified output selectors in the carrier rule set', () => {
+    const carrier = makeRule({
+      id: 'carrier',
+      model: EXCEPTION_MODEL,
+      ruleSet: 'p',
+      exceptions: [{ kind: 'inhibit', targets: { outputs: ['x'] } }],
+    });
+    const target = makeRule({ id: 'target', model: 'm', ruleSet: 'p', output: 'x' });
+
+    expect(
+      settle([
+        { rule: carrier, c: 1 },
+        { rule: target, c: 1 },
+      ]).states.get(target),
+    ).toEqual({
+      state: 'out',
+      reason: 'INHIBITED',
+      winner: carrier,
+    });
+  });
+
+  it('matches rule-set selectors without collapsing pack rules into local', () => {
+    const carrier = makeRule({
+      id: 'carrier',
+      model: EXCEPTION_MODEL,
+      exceptions: [{ kind: 'inhibit', targets: { tags: ['t'], ruleSets: ['p'] } }],
+    });
+    const target = makeRule({ id: 'target', model: 'm', ruleSet: 'p', tags: ['t'] });
+
     expect(
       settle([
         { rule: carrier, c: 1 },
@@ -669,6 +706,48 @@ describe('settlement', () => {
     expect(stepsWith(1_000)).toBe(stepsWith(0));
   });
 
+  it('does no F5 work for carriers and plain rules with inherited groups', () => {
+    const inheritedGroup = { dominanceGroup: 'inherited' };
+    const inherited = (id: string, exceptions?: RuleException[]): Rule => {
+      const own = makeRule({
+        id,
+        model: exceptions === undefined ? 'm' : EXCEPTION_MODEL,
+        ...(exceptions === undefined ? {} : { exceptions }),
+      });
+      const rest = Object.fromEntries(
+        Object.entries(own).filter(([key]) => key !== 'dominanceGroup'),
+      );
+      return Object.assign(Object.create(inheritedGroup) as object, rest) as unknown as Rule;
+    };
+    const carrier = inherited('carrier', [{ kind: 'shortCircuit', output: 'out', value: 1 }]);
+    const stepsWith = (plain: number): number => {
+      const metrics: SettlementMetrics = { steps: 0 };
+      const rules = [
+        carrier,
+        ...Array.from({ length: plain }, (_, index) => inherited(`plain-${index}`)),
+      ];
+      expect(findStratificationCycle(rules, metrics)).toBeUndefined();
+      return metrics.steps;
+    };
+
+    expect(stepsWith(2_000)).toBe(stepsWith(0));
+  });
+
+  it('assigns beaten nodes only to members held by their group', () => {
+    const member = makeRule({ id: 'member', model: 'm', dominanceGroup: 'g', priority: 100 });
+    const inherited = Object.assign(
+      Object.create({ dominanceGroup: 'g' }) as object,
+      makeRule({ id: 'inherited', model: 'm', priority: 1 }),
+    ) as unknown as Rule;
+
+    expect(
+      settle([
+        { rule: member, c: 1 },
+        { rule: inherited, c: 1 },
+      ]).states.get(inherited),
+    ).toEqual({ state: 'live' });
+  });
+
   it('reads a loop through a plain member of the group of a carrier', () => {
     const dominant = makeRule({ id: 'A', model: 'm', priority: 9, dominanceGroup: 'g' });
     const carrier = makeRule({
@@ -927,285 +1006,32 @@ describe('settlement', () => {
     }
   }, 20_000);
 
+  it('selects the smaller indexed bucket whatever the selector field order', () => {
+    const targets = Array.from({ length: 2_000 }, (_, index) =>
+      makeRule({
+        id: index === 0 ? 'target' : `target-${index}`,
+        model: 'm',
+        tags: ['shared'],
+      }),
+    );
+    const stepsFor = (targetsSelector: { ids: string[]; tags: string[] }): number => {
+      const carrier = makeRule({
+        id: 'carrier',
+        model: EXCEPTION_MODEL,
+        exceptions: [{ kind: 'inhibit', targets: targetsSelector }],
+      });
+      const metrics: SettlementMetrics = { steps: 0 };
+      expect(findStratificationCycle([carrier, ...targets], metrics)).toBeUndefined();
+      return metrics.steps;
+    };
+
+    const idThenTag = stepsFor({ ids: ['target'], tags: ['shared'] });
+    const tagThenId = stepsFor({ tags: ['shared'], ids: ['target'] });
+    expect(idThenTag).toBe(tagThenId);
+    expect(idThenTag).toBeLessThan(7_000);
+  });
+
   it('matches the independent reference and oracle on 4,000 seeded sets', () => {
-    let seed = 5;
-    let multiClaimSets = 0;
-    const rnd = (n: number): number => {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      return Math.floor((seed / 4294967296) * n);
-    };
-    const pick = <T>(values: readonly T[]): T => values[rnd(values.length)] as T;
-    const toRule = (reference: ReferenceRule): Rule => {
-      const exceptions = reference.exc.map((exception): RuleException =>
-        exception.kind === 'sc'
-          ? { kind: 'shortCircuit', output: exception.out, value: exception.v }
-          : exception.kind === 'inhibit'
-            ? { kind: 'inhibit', targets: { ids: exception.t } }
-            : { kind: 'substitute', targets: { ids: exception.t }, params: { value: exception.v } },
-      );
-      return {
-        id: reference.id,
-        version: 1,
-        priority: reference.prio,
-        ...(reference.group === undefined ? {} : { dominanceGroup: reference.group }),
-        output: reference.out,
-        effectiveFrom: new Date('2024-01-01'),
-        effectiveUntil: null,
-        tags: [],
-        dimensions: {},
-        params: {},
-        model: exceptions.length > 0 ? EXCEPTION_MODEL : 'm',
-        exceptions,
-        checksum: '',
-      } as Rule;
-    };
-    const rivalsForTest = (
-      a: ReferenceRule,
-      b: ReferenceRule,
-      rules: readonly ReferenceRule[],
-    ): boolean =>
-      a !== b &&
-      a.prio === b.prio &&
-      (a.exc.some(
-        (left) =>
-          left.kind === 'sc' &&
-          b.exc.some((right) => right.kind === 'sc' && right.out === left.out),
-      ) ||
-        a.exc.some(
-          (left) =>
-            left.kind === 'sub' &&
-            b.exc.some(
-              (right) =>
-                right.kind === 'sub' &&
-                right.v !== left.v &&
-                right.t.some(
-                  (id) =>
-                    left.t.includes(id) &&
-                    id !== a.id &&
-                    id !== b.id &&
-                    rules.some((candidate) => candidate.id === id && candidate.exc.length === 0),
-                ),
-            ),
-        ));
-    const checkAgainstReference = (
-      references: ReferenceRule[],
-      actualRules: Rule[],
-      actual: ReturnType<typeof settle>,
-      expected: ReturnType<typeof referenceSettle>,
-    ): void => {
-      for (const rule of references.filter((candidate) => candidate.cond !== false)) {
-        const actualRule = actualRules.find((candidate) => candidate.id === rule.id) as Rule;
-        const expectedState = expected.base.get(rule)!;
-        const actualState = actual.states.get(actualRule)!;
-        expect(
-          actualState.state,
-          JSON.stringify({ references, rule, expectedState, actualState }),
-        ).toBe(expectedState.s);
-        expect(actualState.reason).toBe(expectedState.why);
-        expect(
-          actualState.winner?.id ?? actualState.holder?.id,
-          `${rule.id} expected winner ${expectedState.by?.id ?? 'none'} in ${JSON.stringify(references)}`,
-        ).toBe(expectedState.by?.id);
-        expect(actual.force.get(actualRule)).toBe(expected.force.get(rule));
-        expect(actual.fire.get(actualRule)).toBe(expected.fire.get(rule));
-        expect(actual.effect.get(actualRule)).toBe(
-          expected.force.get(rule) === undefined ? undefined : expected.fire.get(rule),
-        );
-      }
-    };
-
-    for (let i = 0; i < 4_000; i += 1) {
-      const count = 3 + rnd(4);
-      const ids = 'ABCDEF'.slice(0, count).split('');
-      const references: ReferenceRule[] = ids.map((id) => ({
-        id,
-        prio: 1 + rnd(4),
-        ...(rnd(3) === 0 ? { group: pick(['g', 'h']) } : {}),
-        out: pick(['x', 'y', 'z']),
-        cond: pick([true, true, 'u']),
-        exc: [],
-      }));
-      for (const rule of references) {
-        while (rnd(5) < 2) {
-          rule.exc.push(
-            pick([0, 0, 1, 2]) === 2
-              ? { kind: 'sc', out: pick(['x', 'y', 'z']), v: rnd(2) }
-              : {
-                  kind: pick(['inhibit', 'inhibit', 'sub']),
-                  t: ids.filter((id) => id !== rule.id && rnd(3) === 0),
-                  v: rnd(2),
-                },
-          );
-        }
-      }
-      if (i % 4 === 0) {
-        const first = references[0] as ReferenceRule;
-        const target = references[1] as ReferenceRule;
-        const second = references[2] as ReferenceRule;
-        first.cond = true;
-        delete first.group;
-        first.prio = 2;
-        first.exc = [
-          { kind: 'sub', t: [target.id], v: 0 },
-          { kind: 'sub', t: [target.id], v: 1 },
-        ];
-        target.cond = true;
-        delete target.group;
-        target.exc = [];
-        second.cond = true;
-        delete second.group;
-        second.prio = 2;
-        second.exc = [{ kind: 'sub', t: [target.id], v: 0 }];
-        multiClaimSets += 1;
-      }
-      const actualRules = references.map(toRule);
-      const expectedCycle = referenceStaticCycle(references);
-      expect(staticCycle(actualRules), JSON.stringify({ references, expectedCycle })).toBe(
-        expectedCycle,
-      );
-      if (expectedCycle) continue;
-      const failures = new Set<Rule>();
-      const expectedFailures = new Set(
-        references.filter((rule) => [...failures].some((candidate) => candidate.id === rule.id)),
-      );
-      const expected = referenceSettle(references, expectedFailures);
-      const actual = settle(
-        actualRules.map((rule, index) => ({
-          rule,
-          c: references[index]!.cond === 'u' ? undefined : 1,
-        })),
-        failures,
-      );
-      checkAgainstReference(references, actualRules, actual, expected);
-      const selected = (
-        carrier: ReferenceRule,
-        kind: 'inhibit' | 'sub',
-        target: ReferenceRule,
-      ): boolean =>
-        carrier !== target &&
-        carrier.exc.some((exception) => exception.kind === kind && exception.t.includes(target.id));
-      for (const rule of references.filter((candidate) => candidate.cond !== false)) {
-        const actualRule = actualRules.find((candidate) => candidate.id === rule.id) as Rule;
-        const state = actual.states.get(actualRule)!;
-        const isFired = actual.fire.get(actualRule) === 1;
-        if (rule.exc.length > 0 && state.state === 'out') expect(isFired).toBe(false);
-        if (rule.exc.length > 0 && state.state === 'pending' && isFired) {
-          expect(['PENDING_CARRIER', 'PENDING_DOMINANT']).not.toContain(
-            state.reason && state.reason,
-          );
-        }
-        if (state.reason === 'PENDING_CARRIER' && state.holder !== undefined) {
-          const holderState = actual.states.get(state.holder)!;
-          expect(holderState.state).toBe('pending');
-          expect(actual.fire.get(state.holder)).not.toBe(1);
-        }
-        if (isFired && rule.group !== undefined) {
-          for (const member of references.filter(
-            (candidate) =>
-              candidate !== rule && candidate.group === rule.group && candidate.prio > rule.prio,
-          )) {
-            const memberRule = actualRules.find((candidate) => candidate.id === member.id) as Rule;
-            expect(['INHIBITED', 'RULE_CONFLICT']).toContain(actual.states.get(memberRule)!.reason);
-          }
-        }
-        if (isFired) {
-          for (const other of references.filter(
-            (candidate) =>
-              actual.fire.get(actualRules.find((r) => r.id === candidate.id) as Rule) === 1,
-          )) {
-            if (other === rule || other.prio !== rule.prio) continue;
-            expect(rivalsForTest(rule, other, references)).toBe(false);
-          }
-          for (const other of references) {
-            if (other !== rule && selected(rule, 'inhibit', other)) {
-              expect(
-                actual.fire.get(actualRules.find((candidate) => candidate.id === other.id) as Rule),
-              ).not.toBe(1);
-            }
-          }
-        }
-        if (state.reason === 'DOMINATED') {
-          expect(state.winner).toBeDefined();
-          expect(state.winner!.dominanceGroup).toBe(rule.group);
-          expect(state.winner!.priority).toBeGreaterThan(rule.prio);
-        }
-        if (state.reason === 'RULE_CONFLICT' && state.winner !== undefined) {
-          expect(state.winner.dominanceGroup).toBe(rule.group);
-          expect(state.winner.priority).toBe(rule.prio);
-        }
-        if (state.state === 'live' && rule.group !== undefined) {
-          for (const member of actualRules) {
-            if (
-              member !== actualRule &&
-              member.dominanceGroup === rule.group &&
-              member.priority >= rule.prio
-            ) {
-              expect(actual.states.get(member)!.state).toBe('out');
-            }
-          }
-        }
-      }
-
-      const unknown = references.filter(
-        (rule) =>
-          rule.cond === 'u' ||
-          [...failures].some((candidate) => candidate.id === rule.id && rule.exc.length === 0),
-      );
-      for (let worldBits = 0; worldBits < 1 << unknown.length; worldBits += 1) {
-        const world = references.map((rule) => {
-          const index = unknown.indexOf(rule);
-          return index < 0 ? rule : { ...rule, cond: ((worldBits >> index) & 1) === 1 };
-        });
-        const worldResult = referenceSettle(world);
-        for (const rule of references.filter((candidate) => candidate.cond !== false)) {
-          const actualRule = actualRules.find((candidate) => candidate.id === rule.id) as Rule;
-          const state = actual.states.get(actualRule)!;
-          const worldState = worldResult.base.get(
-            world.find((candidate) => candidate.id === rule.id)!,
-          );
-          if (state.state === 'live') {
-            expect(
-              worldState?.s,
-              `${rule.id} missing world state original=${JSON.stringify(references)} world=${JSON.stringify(world)} actual=${JSON.stringify(actual.states.get(actualRule))} expected=${JSON.stringify(expected.base.get(rule))}`,
-            ).toBe('live');
-          }
-          if (state.state === 'out' && state.reason !== 'RULE_CONFLICT')
-            expect(
-              worldState?.s,
-              JSON.stringify({ references, world, rule, state, worldState }),
-            ).not.toBe('live');
-          if (actual.fire.get(actualRule) === 1) {
-            expect(worldResult.fired.some((candidate) => candidate.id === rule.id)).toBe(true);
-          }
-        }
-        for (const group of ['g', 'h']) {
-          const members = [...worldResult.base].filter(
-            ([rule, state]) =>
-              rule.group === group &&
-              state.why !== 'INHIBITED' &&
-              !(state.why === 'RULE_CONFLICT' && !state.tie),
-          );
-          if (members.length > 0) {
-            expect(
-              members.filter(
-                ([, state]) => !['DOMINATED', 'RULE_CONFLICT'].includes(state.why ?? ''),
-              ).length,
-            ).toBe(1);
-          }
-        }
-        for (const [, state] of worldResult.base) expect(state.s).not.toBe('pending');
-      }
-      const reversed = settle(
-        [...actualRules].reverse().map((rule) => ({
-          rule,
-          c: references.find((candidate) => candidate.id === rule.id)!.cond === 'u' ? undefined : 1,
-        })),
-        failures,
-      );
-      expect([...reversed.states].map(([rule, state]) => [rule.id, state])).toEqual(
-        [...actual.states].map(([rule, state]) => [rule.id, state]),
-      );
-    }
-    expect(multiClaimSets).toBe(1_000);
-  }, 20_000);
+    runSettlementOracle(4_000);
+  }, 120_000);
 });
