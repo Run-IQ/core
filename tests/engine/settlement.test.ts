@@ -509,6 +509,200 @@ describe('settlement', () => {
     expect(same.states.get(qualified)).toEqual({ state: 'out', reason: 'RULE_CONFLICT' });
   });
 
+  it('takes two carriers of one label, in two rule sets, with several values each, for rivals', () => {
+    const target = makeRule({ id: 'T', model: 'm', tags: ['t'] });
+    const several = (ruleSet: string, rate: number): Rule => ({
+      ...makeRule({
+        id: 'A',
+        model: EXCEPTION_MODEL,
+        priority: 5,
+        exceptions: [1, rate].map((value) => ({
+          kind: 'substitute' as const,
+          targets: { tags: ['t'], ruleSets: ['local'] },
+          params: { rate: value },
+        })),
+      }),
+      ruleSet,
+    });
+    const p = several('p', 2);
+    const q = several('q', 3);
+    const result = settle([p, q, target].map((rule) => ({ rule, c: 1 as const })));
+
+    expect([result.conflict.get(p), result.conflict.get(q)]).toEqual([0, 1]);
+    expect([result.fire.get(p), result.fire.get(q)]).toEqual([1, 0]);
+  });
+
+  it('finds the rivals of one substitution key as a comparison of every pair does, on 2,000 sets', () => {
+    let seed = 11;
+    const rnd = (limit: number): number => {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      return (seed >>> 8) % limit;
+    };
+    const target = makeRule({ id: 'T', model: 'm' });
+    let conflicts = 0;
+    let several = 0;
+    for (let set = 0; set < 2_000; set += 1) {
+      const claims = new Map<Rule, Set<number>>();
+      const carriers = Array.from({ length: 2 + rnd(11) }, (_, index) => {
+        const values = new Set(Array.from({ length: rnd(4) === 0 ? 2 : 1 }, () => rnd(4)));
+        const carrier = makeRule({
+          id: `k${String(index).padStart(2, '0')}`,
+          model: EXCEPTION_MODEL,
+          priority: 5,
+          exceptions: [...values].map((value) => ({
+            kind: 'substitute' as const,
+            targets: { ids: ['T'] },
+            params: { rate: value },
+          })),
+        });
+        if (values.size > 1) several += 1;
+        claims.set(carrier, values);
+        return carrier;
+      });
+      const differ = (a: Rule, b: Rule): boolean =>
+        [...(claims.get(a) as Set<number>)].some((left) =>
+          [...(claims.get(b) as Set<number>)].some((right) => left !== right),
+        );
+      const conditions = new Map(
+        carriers.map((rule) => [rule, ([1, 1, 0, undefined] as const)[rnd(4)]]),
+      );
+      const result = settle([
+        { rule: target, c: 1 as const },
+        ...carriers.map((rule) => ({ rule, c: conditions.get(rule) })),
+      ]);
+      // same priority, processed in id order: conflict is the "or" of the earlier rivals that fire
+      const fires = new Map<Rule, 0 | 1 | undefined>();
+      for (const carrier of carriers) {
+        const earlier = [...fires].filter(([other]) => differ(other, carrier)).map(([, f]) => f);
+        const conflict = earlier.includes(1) ? 1 : earlier.includes(undefined) ? undefined : 0;
+        const c = conditions.get(carrier);
+        fires.set(
+          carrier,
+          c === 0 || conflict === 1 ? 0 : c === 1 && conflict === 0 ? 1 : undefined,
+        );
+        if (conflict === 1) conflicts += 1;
+        expect(result.conflict.get(carrier)).toBe(conflict);
+        expect(result.fire.get(carrier)).toBe(fires.get(carrier));
+      }
+    }
+    expect(conflicts).toBeGreaterThan(1_000);
+    expect(several).toBeGreaterThan(1_000);
+  });
+
+  it('keeps the rivals of one substitution key not known while the earlier ones are not', () => {
+    const target = makeRule({ id: 'T', model: 'm' });
+    for (let count = 2; count <= 9; count += 1) {
+      const carriers = Array.from({ length: count }, (_, index) =>
+        makeRule({
+          id: `k${index}`,
+          model: EXCEPTION_MODEL,
+          priority: 5,
+          exceptions: [{ kind: 'substitute', targets: { ids: ['T'] }, params: { rate: index } }],
+        }),
+      );
+      for (let unknown = 0; unknown < count - 1; unknown += 1) {
+        const last = carriers[count - 1] as Rule;
+        const inputs = [carriers[unknown] as Rule, last, target].map((rule, place) => ({
+          rule,
+          c: place === 0 ? undefined : (1 as const),
+        }));
+        const others = carriers
+          .filter((rule, index) => index !== unknown && rule !== last)
+          .map((rule) => ({ rule, c: 0 as const }));
+        expect(settle([...inputs, ...others]).conflict.get(last)).toBeUndefined();
+      }
+    }
+  });
+
+  it('reads a loop through rivals on a plain rule outside every group', () => {
+    const plain = makeRule({ id: 'T', model: 'm' });
+    const member = makeRule({ id: 'M', model: 'm', priority: 9, dominanceGroup: 'g' });
+    const substitute = (rate: number): RuleException => ({
+      kind: 'substitute',
+      targets: { ids: ['T'] },
+      params: { rate },
+    });
+    const a = makeRule({
+      id: 'A',
+      model: EXCEPTION_MODEL,
+      priority: 5,
+      dominanceGroup: 'g',
+      exceptions: [substitute(1)],
+    });
+    const b = makeRule({
+      id: 'B',
+      model: EXCEPTION_MODEL,
+      priority: 5,
+      exceptions: [substitute(2), inhibit(['M'])],
+    });
+
+    expect(findStratificationCycle([plain, member, a, b])).toEqual([a, b]);
+    expect(findStratificationCycle([member, a, b])).toBeUndefined();
+  });
+
+  it('does no work on loops when no rule is a carrier', () => {
+    const metrics: SettlementMetrics = { steps: 0 };
+    const rules = Array.from({ length: 1_000 }, (_, index) =>
+      makeRule({ id: `r${index}`, model: 'm', priority: index, dominanceGroup: 'g' }),
+    );
+
+    expect(findStratificationCycle(rules, metrics)).toBeUndefined();
+    expect(metrics.steps).toBe(0);
+  });
+
+  it('builds no node for the plain rules outside the groups that hold a carrier', () => {
+    const carrier = makeRule({
+      id: 'K',
+      model: EXCEPTION_MODEL,
+      dominanceGroup: 'g',
+      exceptions: [{ kind: 'shortCircuit', output: 'o', value: 1 }],
+    });
+    const stepsWith = (plain: number): number => {
+      const metrics: SettlementMetrics = { steps: 0 };
+      const rules = Array.from({ length: plain }, (_, index) =>
+        makeRule({ id: `r${index}`, model: 'm', priority: index, dominanceGroup: 'h' }),
+      );
+      findStratificationCycle([carrier, ...rules], metrics);
+      return metrics.steps;
+    };
+
+    expect(stepsWith(1_000)).toBe(stepsWith(0));
+  });
+
+  it('reads a loop through a plain member of the group of a carrier', () => {
+    const dominant = makeRule({ id: 'A', model: 'm', priority: 9, dominanceGroup: 'g' });
+    const carrier = makeRule({
+      id: 'B',
+      model: EXCEPTION_MODEL,
+      priority: 1,
+      dominanceGroup: 'g',
+      exceptions: [inhibit(['A'])],
+    });
+
+    expect(findStratificationCycle([carrier, dominant])).toEqual([carrier]);
+  });
+
+  it('reads an own dominance group only', () => {
+    const inherited = (id: string): Rule => {
+      const own = makeRule({ id, model: 'm', priority: 1 }) as unknown as Record<string, unknown>;
+      const rest = Object.fromEntries(
+        Object.entries(own).filter(([key]) => key !== 'dominanceGroup'),
+      );
+      return Object.assign(
+        Object.create({ dominanceGroup: 'g' }) as object,
+        rest,
+      ) as unknown as Rule;
+    };
+    const a = inherited('A');
+    const b = inherited('B');
+    const result = settle([a, b].map((rule) => ({ rule, c: 1 as const })));
+
+    expect([result.states.get(a), result.states.get(b)]).toEqual([
+      { state: 'live' },
+      { state: 'live' },
+    ]);
+  });
+
   it('keeps substitutions with different keys out of the rival relation', () => {
     const a = makeRule({
       id: 'a',

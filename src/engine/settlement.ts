@@ -9,7 +9,7 @@ import {
 import type { RuleException, RuleSelector } from '@run-iq/spec';
 import type { DimensionSpec } from '@run-iq/spec';
 import type { Rule } from '../types/rule.js';
-import { exceptionsOf } from '../utils/values.js';
+import { exceptionsOf, groupOf } from '../utils/values.js';
 import { compareByPriorityThenIdentity } from './resolveTie.js';
 
 export type SettlementTruth = 1 | 0 | undefined;
@@ -117,14 +117,11 @@ interface RuleNodes {
 interface GroupLevel {
   readonly priority: number;
   readonly members: readonly Rule[];
-  readonly prefix: readonly TruthNode[];
-  readonly higher: TruthNode;
 }
 
 interface GroupInfo {
   readonly levels: readonly GroupLevel[];
   readonly beaten: ReadonlyMap<Rule, TruthNode>;
-  readonly f5Reads: ReadonlyMap<Rule, readonly TruthNode[]>;
 }
 
 interface SubstitutionClaim {
@@ -213,69 +210,89 @@ function orNode(
   return node;
 }
 
-function indexOfRules(rules: readonly Rule[]): {
-  readonly byId: ReadonlyMap<string, readonly Rule[]>;
-  readonly byTag: ReadonlyMap<string, readonly Rule[]>;
-  readonly byOutput: ReadonlyMap<string, readonly Rule[]>;
-  readonly byModel: ReadonlyMap<string, readonly Rule[]>;
-  readonly byRuleSet: ReadonlyMap<string, readonly Rule[]>;
-  readonly byDimension: ReadonlyMap<string, readonly Rule[]>;
-} {
-  const byId = new Map<string, Rule[]>();
-  const byTag = new Map<string, Rule[]>();
-  const byOutput = new Map<string, Rule[]>();
-  const byModel = new Map<string, Rule[]>();
-  const byRuleSet = new Map<string, Rule[]>();
-  const byDimension = new Map<string, Rule[]>();
-  for (const rule of rules) {
-    const ruleSet = rule.ruleSet ?? LOCAL_RULE_SET;
-    addToMap(byId, qualified(ruleSet, rule.id), rule);
-    addToMap(byModel, rule.model, rule);
-    addToMap(byRuleSet, ruleSet, rule);
-    addToMap(byOutput, qualified(ruleSet, rule.output ?? DEFAULT_OUTPUT), rule);
-    for (const tag of rule.tags) addToMap(byTag, tag, rule);
-    for (const [key, value] of Object.entries(rule.dimensions ?? {})) {
-      addToMap(byDimension, `${key}\u0000${canonicalize(value)}`, rule);
+type SelectorField = 'id' | 'tag' | 'output' | 'model' | 'ruleSet' | 'dimension';
+
+/** The rules by what a selector names. A field is indexed when a selector first asks for it. */
+class RuleIndex {
+  private readonly fields = new Map<SelectorField, ReadonlyMap<string, readonly Rule[]>>();
+
+  constructor(
+    private readonly rules: readonly Rule[],
+    private readonly metrics: SettlementMetrics,
+  ) {}
+
+  by(field: SelectorField): ReadonlyMap<string, readonly Rule[]> {
+    const known = this.fields.get(field);
+    if (known !== undefined) return known;
+    const built = new Map<string, Rule[]>();
+    for (const rule of this.rules) {
+      for (const key of keysOf(rule, field)) {
+        this.metrics.steps += 1;
+        addToMap(built, key, rule);
+      }
     }
+    this.fields.set(field, built);
+    return built;
   }
-  return { byId, byTag, byOutput, byModel, byRuleSet, byDimension };
 }
+
+function keysOf(rule: Rule, field: SelectorField): readonly string[] {
+  const ruleSet = rule.ruleSet ?? LOCAL_RULE_SET;
+  switch (field) {
+    case 'id':
+      return [qualified(ruleSet, rule.id)];
+    case 'tag':
+      return rule.tags;
+    case 'output':
+      return [qualified(ruleSet, rule.output ?? DEFAULT_OUTPUT)];
+    case 'model':
+      return [rule.model];
+    case 'ruleSet':
+      return [ruleSet];
+    case 'dimension':
+      return Object.entries(rule.dimensions ?? {}).map(([key, value]) => dimensionKey(key, value));
+  }
+}
+
+const dimensionKey = (key: string, value: DimensionSpec): string =>
+  `${key}\u0000${canonicalize(value)}`;
 
 function bucketForSelector(
   selector: RuleSelector,
   carrier: Rule,
-  indexes: ReturnType<typeof indexOfRules>,
+  indexes: RuleIndex,
   metrics: SettlementMetrics,
-): readonly Rule[] | undefined {
+): readonly Rule[] {
   const buckets: Rule[][] = [];
   const own = carrier.ruleSet ?? LOCAL_RULE_SET;
   const add = (
     values: readonly string[] | undefined,
-    index: ReadonlyMap<string, readonly Rule[]>,
+    field: SelectorField,
     qualifyNames = false,
   ): void => {
     if (values === undefined || values.length === 0) return;
     const bucket = new Set<Rule>();
     for (const value of values) {
       const key = qualifyNames ? qualified(own, value) : value;
-      for (const rule of index.get(key) ?? []) {
+      for (const rule of indexes.by(field).get(key) ?? []) {
         metrics.steps += 1;
         bucket.add(rule);
       }
     }
     buckets.push([...bucket]);
   };
-  add(selector.ids, indexes.byId, true);
-  add(selector.tags, indexes.byTag);
-  add(selector.outputs, indexes.byOutput, true);
-  add(selector.models, indexes.byModel);
-  add(selector.ruleSets, indexes.byRuleSet);
+  add(selector.ids, 'id', true);
+  add(selector.tags, 'tag');
+  add(selector.outputs, 'output', true);
+  add(selector.models, 'model');
+  add(selector.ruleSets, 'ruleSet');
   if (selector.dimensions !== undefined) {
     for (const [key, value] of Object.entries(selector.dimensions)) {
-      buckets.push([...(indexes.byDimension.get(`${key}\u0000${canonicalize(value)}`) ?? [])]);
+      buckets.push([...(indexes.by('dimension').get(dimensionKey(key, value)) ?? [])]);
     }
   }
-  if (buckets.length === 0) return undefined;
+  // a selector that names nothing selects nothing
+  if (buckets.length === 0) return [];
   return buckets.reduce((smallest, bucket) =>
     bucket.length < smallest.length ? bucket : smallest,
   );
@@ -284,11 +301,10 @@ function bucketForSelector(
 function selectedTargets(
   carrier: Rule,
   exception: Extract<RuleException, { kind: 'inhibit' | 'substitute' }>,
-  rules: readonly Rule[],
-  indexes: ReturnType<typeof indexOfRules>,
+  indexes: RuleIndex,
   metrics: SettlementMetrics,
 ): Rule[] {
-  const candidates = bucketForSelector(exception.targets, carrier, indexes, metrics) ?? rules;
+  const candidates = bucketForSelector(exception.targets, carrier, indexes, metrics);
   return candidates.filter((target) => {
     metrics.steps += 1;
     return (
@@ -299,18 +315,34 @@ function selectedTargets(
   });
 }
 
+/** The carriers, and the members of the groups that hold one: no other rule can be in a loop. */
+function rulesOfLoops(rules: readonly Rule[]): readonly Rule[] {
+  const groups = new Set<string>();
+  for (const rule of rules) {
+    const group = groupOf(rule);
+    if (group !== undefined && exceptionsOf(rule).length > 0) groups.add(group);
+  }
+  return rules.filter((rule) => {
+    const group = groupOf(rule);
+    return exceptionsOf(rule).length > 0 || (group !== undefined && groups.has(group));
+  });
+}
+
 function buildIndex(
   rules: readonly Rule[],
   conditions: ReadonlyMap<Rule, SettlementTruth> = new Map(),
   failures: ReadonlySet<Rule> = new Set(),
   metrics: SettlementMetrics = { steps: 0 },
+  loopsOnly = false,
 ): SettlementIndex {
   const factory = createNodeFactory();
   const zero = factory.constant(0);
-  const ordered = [...rules].sort(compareByPriorityThenIdentity);
+  const ordered = [...(loopsOnly ? rulesOfLoops(rules) : rules)].sort(
+    compareByPriorityThenIdentity,
+  );
   const carriers = ordered.filter((rule) => exceptionsOf(rule).length > 0);
   const carrierSet = new Set(carriers);
-  const indexes = indexOfRules(ordered);
+  const indexes = new RuleIndex(rules, metrics);
   const inhibitedBy: RuleMap = new Map();
   const substitutedBy: RuleMap = new Map();
   const inhibitedTargets: RuleMap = new Map();
@@ -351,7 +383,7 @@ function buildIndex(
         );
         continue;
       }
-      for (const target of selectedTargets(carrier, exception, ordered, indexes, metrics)) {
+      for (const target of selectedTargets(carrier, exception, indexes, metrics)) {
         if (exception.kind === 'inhibit') {
           addToMap(inhibitedTargets, carrier, target);
           addToMap(inhibitedBy, target, carrier);
@@ -371,14 +403,14 @@ function buildIndex(
   }
 
   const linkSubstitutionRivals = (
-    entries: readonly { carrier: Rule; classKey: string }[],
+    entries: readonly { carrier: Rule; classKey: string | Rule }[],
   ): void => {
     metrics.steps += 1;
     if (entries.length < 2) return;
     const middle = Math.floor(entries.length / 2);
     const left = entries.slice(0, middle);
     const right = entries.slice(middle);
-    const leftByClass = new Map<string, TruthNode[]>();
+    const leftByClass = new Map<string | Rule, TruthNode[]>();
     for (const entry of left) {
       metrics.steps += 1;
       addToMap(leftByClass, entry.classKey, fireOf(entry.carrier));
@@ -402,7 +434,7 @@ function buildIndex(
       suffix = orNode(factory, [classNodes[index]!.node, suffix], zero);
       metrics.steps += 1;
     }
-    const rivalSources = new Map<string, TruthNode>();
+    const rivalSources = new Map<string | Rule, TruthNode>();
     for (let index = 0; index < classNodes.length; index += 1) {
       rivalSources.set(
         classNodes[index]!.classKey,
@@ -445,10 +477,8 @@ function buildIndex(
           .sort(([left], [right]) => compareByPriorityThenIdentity(left, right))
           .map(([carrier, values]) => ({
             carrier,
-            classKey:
-              values.size === 1
-                ? `value:${[...values][0] as string}`
-                : `carrier:${identityLabel(carrier)}`,
+            // a carrier with several values is a class of its own, never a label two rules may share
+            classKey: values.size === 1 ? ([...values][0] as string) : carrier,
           }));
         linkSubstitutionRivals(entries);
       }
@@ -488,7 +518,8 @@ function buildIndex(
 
   const groups = new Map<string, Rule[]>();
   for (const rule of ordered) {
-    if (rule.dominanceGroup !== undefined) addToMap(groups, rule.dominanceGroup, rule);
+    const group = groupOf(rule);
+    if (group !== undefined) addToMap(groups, group, rule);
   }
   const groupInfos = new Map<string, GroupInfo>();
   for (const [name, members] of groups) {
@@ -502,11 +533,8 @@ function buildIndex(
       level.members.push(member);
     }
     let higher = zero;
-    let readHigher = zero;
     const beaten = new Map<Rule, TruthNode>();
-    const f5Reads = new Map<Rule, readonly TruthNode[]>();
     const groupLevels: GroupLevel[] = [];
-    const needsF5 = members.some((member) => carrierSet.has(member));
     for (const level of levels) {
       let prefix = zero;
       const prefixes: TruthNode[] = [];
@@ -522,38 +550,12 @@ function buildIndex(
         }
       }
       const levelHigher = higher;
-      const levelReadHigher = readHigher;
       let suffix = zero;
       const after: TruthNode[] = new Array(level.members.length).fill(zero);
       if (level.members.length > 1) {
         for (let index = level.members.length - 1; index >= 0; index -= 1) {
           after[index] = suffix;
           suffix = orNode(factory, [laterValues[index] as TruthNode, suffix], zero);
-        }
-      }
-      const memberReads = needsF5
-        ? level.members.map((member) => {
-            const sources: TruthNode[] = [];
-            for (const inhibitor of inhibitedBy.get(member) ?? []) {
-              if (!(carrierSet.has(member) && before(member, inhibitor))) {
-                sources.push(fireOf(inhibitor));
-              }
-            }
-            return orNode(factory, sources, zero);
-          })
-        : [];
-      let readPrefix = zero;
-      const readPrefixes: TruthNode[] = [];
-      for (const memberRead of memberReads) {
-        readPrefix = orNode(factory, [readPrefix, memberRead], zero);
-        readPrefixes.push(readPrefix);
-      }
-      let readSuffix = zero;
-      const readAfter: TruthNode[] = new Array(level.members.length).fill(zero);
-      if (needsF5) {
-        for (let index = level.members.length - 1; index >= 0; index -= 1) {
-          readAfter[index] = readSuffix;
-          readSuffix = orNode(factory, [memberReads[index] as TruthNode, readSuffix], zero);
         }
       }
       for (let index = 0; index < level.members.length; index += 1) {
@@ -574,26 +576,18 @@ function buildIndex(
           member,
           orNode(factory, [levelHigher, tiePrior, after[index] as TruthNode], zero),
         );
-        f5Reads.set(member, [
-          levelReadHigher,
-          index === 0 ? zero : (readPrefixes[index - 1] as TruthNode),
-          readAfter[index] as TruthNode,
-        ]);
       }
       groupLevels.push({
         priority: level.priority,
         members: level.members,
-        prefix: prefixes,
-        higher: levelHigher,
       });
       higher = orNode(factory, [higher, prefix], zero);
-      if (needsF5) readHigher = orNode(factory, [readHigher, readPrefix], zero);
     }
-    groupInfos.set(name, { levels: groupLevels, beaten, f5Reads });
+    groupInfos.set(name, { levels: groupLevels, beaten });
   }
   for (const rule of ordered) {
-    const group =
-      rule.dominanceGroup === undefined ? undefined : groupInfos.get(rule.dominanceGroup);
+    const name = groupOf(rule);
+    const group = name === undefined ? undefined : groupInfos.get(name);
     if (group !== undefined) {
       (ruleNodes.get(rule) as RuleNodes).beaten = group.beaten.get(rule) as TruthNode;
     }
@@ -650,18 +644,12 @@ function buildIndex(
       const conflict = nodes.conflict as TruthNode;
       const fire = nodes.fire as TruthNode;
       const effect = nodes.effect as TruthNode;
-      const group =
-        rule.dominanceGroup === undefined ? undefined : groupInfos.get(rule.dominanceGroup);
-      const graphReads = group?.f5Reads.get(rule) ?? [];
-      factory.configure(
-        force,
-        [nodes.condition, nodes.inhibitedBefore, nodes.beaten, ...graphReads],
-        () =>
-          truthAnd([
-            nodes.condition.value,
-            truthNot(nodes.inhibitedBefore.value),
-            truthNot(nodes.beaten.value),
-          ]),
+      factory.configure(force, [nodes.condition, nodes.inhibitedBefore, nodes.beaten], () =>
+        truthAnd([
+          nodes.condition.value,
+          truthNot(nodes.inhibitedBefore.value),
+          truthNot(nodes.beaten.value),
+        ]),
       );
       factory.configure(fire, [force, conflict], () =>
         truthAnd([force.value, truthNot(conflict.value)]),
@@ -758,7 +746,7 @@ export function findStratificationCycle(
   rules: readonly Rule[],
   metrics: SettlementMetrics = { steps: 0 },
 ): readonly Rule[] | undefined {
-  return cycleOf(buildIndex(rules, new Map(), new Set(), metrics), metrics);
+  return cycleOf(buildIndex(rules, new Map(), new Set(), metrics, true), metrics);
 }
 
 export function staticCycle(rules: readonly Rule[]): boolean {
@@ -835,11 +823,11 @@ export function settle(
     const isFired = nodes.fire?.value === 1;
     const holders = (index.holds.get(rule) ?? []).filter((carrier) => {
       const carrierNodes = index.ruleNodes.get(carrier) as RuleNodes;
-      return carrierNodes.fire?.value !== 1 && carrierNodes.effect?.value === undefined;
+      return carrierNodes.effect?.value === undefined;
     });
     const b = nodes.beaten.value;
     const h = nodes.inhibited.value;
-    if (h === 1 && !isFired) {
+    if (h === 1) {
       const winner = (index.inhibitedBy.get(rule) ?? []).find(
         (carrier) => (index.ruleNodes.get(carrier) as RuleNodes).fire?.value === 1,
       );
