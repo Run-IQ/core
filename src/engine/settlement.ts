@@ -723,12 +723,9 @@ function cycleOf(index: SettlementIndex, metrics: SettlementMetrics): readonly R
         }
       }
     }
-    // A dependency cycle in this graph always includes a carrier's force, fire, and effect
-    // nodes, so a two-node component cannot be produced by these dependencies.
     const hasBackEdge =
-      component.length > 2 ||
-      (component.length === 1 &&
-        (component[0] as TruthNode).dependencies.includes(component[0] as TruthNode));
+      component.length > 1 ||
+      (component[0] as TruthNode).dependencies.includes(component[0] as TruthNode);
     if (hasBackEdge) {
       for (const node of component) {
         if (node.owner !== undefined && index.carrierSet.has(node.owner)) cyclic.add(node.owner);
