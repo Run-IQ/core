@@ -4,7 +4,9 @@ import {
   DEFAULT_OUTPUT,
   DEFAULT_OUTPUT_DECLARATION,
   EXCEPTION_MODEL,
+  LOCAL_RULE_SET,
   canonicalize,
+  qualifyName,
 } from '@run-iq/spec';
 import type {
   JsonValue,
@@ -203,17 +205,14 @@ export class ExceptionProcessor {
     const settlement = settle(
       allRules.map((rule) => ({ rule, c: pending.has(rule) ? undefined : (1 as const) })),
     );
-    this.throwCertainConflict(allRules, settlement, mode);
-
     const carriers = allRules
       .filter((rule) => exceptionsOf(rule).length > 0)
       .map((rule) => this.describeCarrier(rule, exceptionsOf(rule), allRules));
     const carrierByRule = new Map(carriers.map((carrier) => [carrier.rule, carrier]));
-    const fired = carriers.filter(
-      (carrier) =>
-        settlement.fire.get(carrier.rule) === 1 ||
-        substitutionConflictHasNoLiveTarget(carrier, settlement),
-    );
+    const nativeRivals = nativeRivalIndex(carriers);
+    this.throwCertainConflict(allRules, settlement, mode, carriers, carrierByRule);
+    const fired = carriers.filter((carrier) => settlement.fire.get(carrier.rule) === 1);
+    const firedRules = new Set(fired.map((carrier) => carrier.rule));
     const diagnostics = this.substitutionDiagnostics(fired, allRules);
     const final = new Map<Rule, SkippedRule>();
     const inhibitedBy = new Map<Rule, { carrier: Rule; index: number }>();
@@ -221,15 +220,9 @@ export class ExceptionProcessor {
 
     for (const rule of allRules) {
       const state = settlement.states.get(rule);
-      if (
-        state?.state === 'out' &&
-        !(
-          state.reason === 'RULE_CONFLICT' &&
-          carrierByRule.has(rule) &&
-          substitutionConflictHasNoLiveTarget(carrierByRule.get(rule) as Carrier, settlement)
-        )
-      ) {
-        const detail = settlementDetail(rule, state, carrierByRule, carriers, fired);
+      if (state?.state === 'out' && !isIntegrityPending(pending.get(rule))) {
+        pending.delete(rule);
+        const detail = settlementDetail(rule, state, carrierByRule, nativeRivals, firedRules);
         final.set(rule, {
           rule,
           reason: state.reason as SkippedRule['reason'],
@@ -284,6 +277,16 @@ export class ExceptionProcessor {
             missing: [],
           });
           pending.set(rule, current);
+        } else if (current === undefined && carrier !== undefined) {
+          const detail = `${ruleLabel(rule)} is pending`;
+          current = pendingRule({
+            rule,
+            reason: 'UNDETERMINED',
+            detail,
+            proofDetail: detail,
+            missing: [],
+          });
+          pending.set(rule, current);
         }
         if (current !== undefined && carrier !== undefined) {
           pending.set(
@@ -324,7 +327,7 @@ export class ExceptionProcessor {
       inhibitedBy,
     );
 
-    const substitutedBy = new Map<string, Rule[]>();
+    const substitutedBy = new Map<Rule, Map<number, Rule[]>>();
     const kept: Rule[] = [];
     const substituted = new Set<Rule>();
     for (const target of allRules) {
@@ -356,8 +359,9 @@ export class ExceptionProcessor {
         continue;
       }
       for (const { carrier, index } of patches) {
-        const key = `${ruleLabel(carrier)}:${index}`;
-        substitutedBy.set(key, [...(substitutedBy.get(key) ?? []), target]);
+        const byIndex = substitutedBy.get(carrier) ?? new Map<number, Rule[]>();
+        byIndex.set(index, [...(byIndex.get(index) ?? []), target]);
+        substitutedBy.set(carrier, byIndex);
       }
       const by = [...new Set(patches.map((patch) => ruleLabel(patch.carrier)))].join(', ');
       if (!isPlainObject(target.params)) {
@@ -401,7 +405,6 @@ export class ExceptionProcessor {
     }
 
     for (const carrier of fired) {
-      const carrierIndex = ruleLabel(carrier.rule);
       for (const [index, exception] of exceptionsOf(carrier.rule).entries()) {
         let affected: readonly Rule[];
         if (exception.kind === 'inhibit') {
@@ -410,7 +413,7 @@ export class ExceptionProcessor {
             return state?.reason === 'INHIBITED' && state.winner === carrier.rule;
           });
         } else if (exception.kind === 'substitute') {
-          affected = substitutedBy.get(`${carrierIndex}:${index}`) ?? [];
+          affected = substitutedBy.get(carrier.rule)?.get(index) ?? [];
         } else {
           const output = exception.output;
           const claim = claims.get(output);
@@ -433,7 +436,7 @@ export class ExceptionProcessor {
       if (state?.state !== 'out' || state.reason !== 'RULE_CONFLICT') continue;
       const carrier = carrierByRule.get(rule);
       if (carrier === undefined || settlement.force.get(rule) !== 1) continue;
-      const precedence = firedTargetOf(carrier, fired);
+      const precedence = firedTargetOf(carrier, firedRules);
       if (precedence !== undefined) {
         const exception = carrier.exceptions.find(
           (candidate) =>
@@ -454,7 +457,7 @@ export class ExceptionProcessor {
         }
         continue;
       }
-      const rival = findNativeRival(rule, carriers);
+      const rival = findNativeRival(rule, nativeRivals);
       if (rival !== undefined) {
         const exception = carrier.exceptions.find((candidate) => candidate.kind === 'shortCircuit');
         if (exception !== undefined) {
@@ -468,6 +471,15 @@ export class ExceptionProcessor {
             stratum: 0,
           });
         }
+      }
+    }
+
+    for (const [rule, entry] of pending) {
+      if (carrierByRule.has(rule)) {
+        pending.set(
+          rule,
+          withCarrierFields(entry, settlement.fire.get(rule) === 1, shortCircuitNames(rule)),
+        );
       }
     }
 
@@ -488,20 +500,35 @@ export class ExceptionProcessor {
     rules: readonly Rule[],
     settlement: SettlementResult,
     mode: 'throw' | 'first',
+    carriers: readonly Carrier[],
+    carrierByRule: ReadonlyMap<Rule, Carrier>,
   ): void {
     if (mode !== 'throw') return;
-    const carriers = rules
-      .filter((rule) => exceptionsOf(rule).length > 0)
-      .map((rule) => this.describeCarrier(rule, exceptionsOf(rule), rules));
+    const fired = new Set(
+      carriers
+        .filter((candidate) => settlement.fire.get(candidate.rule) === 1)
+        .map((candidate) => candidate.rule),
+    );
+    const settledRivals = new Map<Rule, Carrier[]>();
+    for (const carrier of carriers) {
+      for (const candidate of carriers) {
+        if (
+          candidate !== carrier &&
+          settlement.states.get(candidate.rule)?.state !== 'pending' &&
+          conflicts(candidate, carrier, new Map())
+        ) {
+          const list = settledRivals.get(carrier.rule) ?? [];
+          list.push(candidate);
+          settledRivals.set(carrier.rule, list);
+        }
+      }
+    }
     for (const rule of rules) {
       const state = settlement.states.get(rule);
       if (state?.state !== 'out' || state.reason !== 'RULE_CONFLICT') continue;
-      const carrier = carriers.find((candidate) => candidate.rule === rule);
-      if (carrier !== undefined && settlement.force.get(rule) === 1) {
-        const precedent = firedTargetOf(
-          carrier,
-          carriers.filter((candidate) => settlement.fire.get(candidate.rule) === 1),
-        );
+      const carrier = carrierByRule.get(rule);
+      if (carrier !== undefined) {
+        const precedent = firedTargetOf(carrier, fired);
         if (precedent !== undefined) {
           throw new ExceptionPrecedenceError(
             rule.id,
@@ -510,12 +537,7 @@ export class ExceptionProcessor {
             ruleLabel(precedent),
           );
         }
-        const rivals = carriers.filter(
-          (candidate) =>
-            candidate.rule !== rule &&
-            settlement.states.get(candidate.rule)?.state !== 'pending' &&
-            conflictsOnSettledTarget(candidate, carrier, settlement),
-        );
+        const rivals = settledRivals.get(rule) ?? [];
         if (rivals.length > 0) {
           resolveTie([rule, ...rivals.map((rival) => rival.rule)], 'throw');
         }
@@ -526,7 +548,9 @@ export class ExceptionProcessor {
           (candidate) =>
             candidate !== rule &&
             groupOf(candidate) === group &&
-            candidate.priority === rule.priority,
+            candidate.priority === rule.priority &&
+            (candidate === state.winner ||
+              settlement.states.get(candidate)?.reason === 'RULE_CONFLICT'),
         );
         if (tied.length > 0) resolveTie([rule, ...tied], 'throw');
       }
@@ -535,14 +559,19 @@ export class ExceptionProcessor {
 
   private substitutionDiagnostics(fired: readonly Carrier[], rules: readonly Rule[]): Diagnostic[] {
     const messages = new Set<string>();
+    const exceptionRulesById = new Map<string, Rule[]>();
+    for (const target of rules) {
+      if (target.model !== EXCEPTION_MODEL) continue;
+      const list = exceptionRulesById.get(target.id) ?? [];
+      list.push(target);
+      exceptionRulesById.set(target.id, list);
+    }
     for (const carrier of fired) {
       for (const exception of exceptionsOf(carrier.rule)) {
         if (exception.kind !== 'substitute' || exception.targets.ids === undefined) continue;
-        for (const target of rules) {
-          if (
-            target.model === EXCEPTION_MODEL &&
-            matchesRuleSelector(target, exception.targets, carrier.rule)
-          ) {
+        const candidates = exception.targets.ids.flatMap((id) => exceptionRulesById.get(id) ?? []);
+        for (const target of candidates) {
+          if (matchesRuleSelector(target, exception.targets, carrier.rule)) {
             messages.add(
               `substitution of ${ruleLabel(carrier.rule)} has no effect on ${ruleLabel(target)}, which computes nothing`,
             );
@@ -569,8 +598,9 @@ export class ExceptionProcessor {
     for (const carrier of carriers) {
       for (const exception of carrier.exceptions) {
         if (exception.kind !== 'shortCircuit') continue;
-        const list = byOutput.get(exception.output);
-        if (list === undefined) byOutput.set(exception.output, [carrier]);
+        const output = qualifiedOutput(carrier.rule, exception.output);
+        const list = byOutput.get(output);
+        if (list === undefined) byOutput.set(output, [carrier]);
         else if (!list.includes(carrier)) list.push(carrier);
       }
     }
@@ -580,15 +610,19 @@ export class ExceptionProcessor {
     >();
     for (const [output, candidates] of byOutput) {
       const ordered = [...candidates].sort((a, b) => compareByPriorityThenIdentity(a.rule, b.rule));
-      const firedCandidate = ordered.find((candidate) => fired.includes(candidate));
+      const firedSet = new Set(fired.map((candidate) => candidate.rule));
+      const firedCandidate = ordered.find((candidate) => firedSet.has(candidate.rule));
       const blocked = ordered.some(
         (candidate) =>
           pending.has(candidate.rule) &&
+          !firedSet.has(candidate.rule) &&
           (firedCandidate === undefined || candidate.rule.priority >= firedCandidate.rule.priority),
       );
       if (firedCandidate !== undefined && !blocked) {
         const index = firedCandidate.exceptions.findIndex(
-          (exception) => exception.kind === 'shortCircuit' && exception.output === output,
+          (exception) =>
+            exception.kind === 'shortCircuit' &&
+            qualifiedOutput(firedCandidate.rule, exception.output) === output,
         );
         const exception = firedCandidate.exceptions[index];
         if (exception?.kind !== 'shortCircuit') continue;
@@ -610,7 +644,12 @@ export class ExceptionProcessor {
           if (target === firedCandidate.rule || target.model === EXCEPTION_MODEL) return false;
           if (outputOf(target) !== output) return false;
           const reason = final.get(target)?.reason;
-          return reason === undefined || reason === 'INHIBITED';
+          return (
+            reason === undefined ||
+            reason === 'INHIBITED' ||
+            reason === 'DOMINATED' ||
+            reason === 'RULE_CONFLICT'
+          );
         });
         for (const target of affected) {
           const inhibitor = inhibitedBy.get(target)?.carrier;
@@ -628,7 +667,9 @@ export class ExceptionProcessor {
       } else if (blocked) {
         const [declaration] = this.declarationsOf(output, rules);
         if (declaration !== undefined) {
-          const carrier = ordered.find((candidate) => pending.has(candidate.rule));
+          const carrier = ordered.find(
+            (candidate) => pending.has(candidate.rule) && !firedSet.has(candidate.rule),
+          );
           if (carrier !== undefined)
             pendingOutputs.push({ output, carrier: carrier.rule, declaration });
         }
@@ -648,7 +689,8 @@ export class ExceptionProcessor {
   ): { output: string; why: string; declaration: OutputDeclaration | undefined } | undefined {
     for (const exception of exceptions) {
       if (exception.kind !== 'shortCircuit') continue;
-      const { output, value } = exception;
+      const { value } = exception;
+      const output = qualifiedOutput(rule, exception.output);
       const declarations = this.declarationsOf(output, ordered);
       const [declaration] = declarations;
       if (declaration === undefined) {
@@ -748,16 +790,27 @@ function withCarrierFields(
   return pendingRule({
     ...entry,
     fired,
-    ...(shortCircuits.length === 0 ? {} : { shortCircuits }),
+    ...(fired || shortCircuits.length === 0 ? {} : { shortCircuits }),
   });
+}
+
+function isIntegrityPending(entry: PendingRule | undefined): boolean {
+  return (
+    entry?.reason === 'ERROR' &&
+    (entry.detail.startsWith('CHECKSUM_MISMATCH:') || entry.detail.startsWith('INVALID_RULE:'))
+  );
+}
+
+function qualifiedOutput(rule: Rule, output: string): string {
+  return qualifyName(rule.ruleSet ?? LOCAL_RULE_SET, output);
 }
 
 function settlementDetail(
   rule: Rule,
   state: SettlementRuleState,
   carrierByRule: ReadonlyMap<Rule, Carrier>,
-  carriers: readonly Carrier[],
-  fired: readonly Carrier[],
+  nativeRivals: ReadonlyMap<Rule, Rule>,
+  fired: ReadonlySet<Rule>,
 ): string {
   if (state.reason === 'INHIBITED') {
     return `inhibited by ${state.winner === undefined ? 'a fired carrier' : ruleLabel(state.winner)}`;
@@ -771,7 +824,7 @@ function settlementDetail(
     if (precedent !== undefined) {
       return `inhibits ${ruleLabel(precedent)}, which takes precedence and already fired`;
     }
-    const rival = carrier === undefined ? undefined : findNativeRival(rule, carriers);
+    const rival = carrier === undefined ? undefined : findNativeRival(rule, nativeRivals);
     if (rival !== undefined) {
       return `tied with ${ruleLabel(rival)} at priority ${rule.priority}; the lowest id@version wins`;
     }
@@ -783,18 +836,22 @@ function settlementDetail(
   return state.reason ?? 'rule excluded';
 }
 
-function findNativeRival(rule: Rule, carriers: readonly Carrier[]): Rule | undefined {
-  const carrier = carriers.find((candidate) => candidate.rule === rule);
-  if (carrier === undefined) return undefined;
-  return carriers
-    .filter(
-      (candidate) =>
-        candidate.rule !== rule &&
-        candidate.rule.priority === rule.priority &&
-        conflicts(candidate, carrier, new Map()),
-    )
-    .map((candidate) => candidate.rule)
-    .sort(compareRuleIdentity)[0];
+function findNativeRival(rule: Rule, rivals: ReadonlyMap<Rule, Rule>): Rule | undefined {
+  return rivals.get(rule);
+}
+
+function nativeRivalIndex(carriers: readonly Carrier[]): Map<Rule, Rule> {
+  const rivals = new Map<Rule, Rule>();
+  for (const carrier of carriers) {
+    const rival = carriers
+      .filter(
+        (candidate) => candidate.rule !== carrier.rule && conflicts(candidate, carrier, new Map()),
+      )
+      .map((candidate) => candidate.rule)
+      .sort(compareRuleIdentity)[0];
+    if (rival !== undefined) rivals.set(carrier.rule, rival);
+  }
+  return rivals;
 }
 
 /**
@@ -806,10 +863,10 @@ function selects(rule: Rule, selector: RuleSelector, carrier: Rule = rule): bool
 }
 
 /** The first carrier that already fired among the targets of the inhibitions of `carrier`. */
-function firedTargetOf(carrier: Carrier, fired: readonly Carrier[]): Rule | undefined {
+function firedTargetOf(carrier: Carrier, fired: ReadonlySet<Rule>): Rule | undefined {
   for (const [index, targets] of carrier.targets) {
     if (carrier.exceptions[index]?.kind !== 'inhibit') continue;
-    const target = targets.find((t) => fired.some((f) => f.rule === t));
+    const target = targets.find((t) => fired.has(t));
     if (target !== undefined) return target;
   }
   return undefined;
@@ -848,46 +905,6 @@ function conflicts(a: Carrier, b: Carrier, excluded: ReadonlyMap<Rule, SkippedRu
         paramsConflict(left.params, right.params),
     ),
   );
-}
-
-function conflictsOnSettledTarget(a: Carrier, b: Carrier, settlement: SettlementResult): boolean {
-  if (a.rule.priority !== b.rule.priority) return false;
-  if (
-    a.exceptions.some((exception) => exception.kind === 'shortCircuit') &&
-    b.exceptions.some((exception) => exception.kind === 'shortCircuit') &&
-    a.exceptions.some(
-      (exception) =>
-        exception.kind === 'shortCircuit' &&
-        b.exceptions.some(
-          (other) => other.kind === 'shortCircuit' && other.output === exception.output,
-        ),
-    )
-  ) {
-    return true;
-  }
-  const targets = (carrier: Carrier): Rule[] =>
-    carrier.exceptions.flatMap((exception, index) =>
-      exception.kind === 'substitute' ? [...(carrier.targets.get(index) ?? [])] : [],
-    );
-  const bTargets = new Set(targets(b));
-  return targets(a).some(
-    (target) => bTargets.has(target) && settlement.states.get(target)?.state === 'live',
-  );
-}
-
-function substitutionConflictHasNoLiveTarget(
-  carrier: Carrier,
-  settlement: SettlementResult,
-): boolean {
-  let selected = false;
-  for (const [index, exception] of carrier.exceptions.entries()) {
-    if (exception.kind !== 'substitute') continue;
-    for (const target of carrier.targets.get(index) ?? []) {
-      selected = true;
-      if (settlement.states.get(target)?.state !== 'out') return false;
-    }
-  }
-  return selected;
 }
 
 function sortedIds(rules: readonly Rule[]): string[] {

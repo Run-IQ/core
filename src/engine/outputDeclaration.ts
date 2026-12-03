@@ -1,9 +1,11 @@
 import {
   DEFAULT_OUTPUT,
   DEFAULT_OUTPUT_DECLARATION,
+  LOCAL_RULE_SET,
   canonicalize,
   contributionMatchesDeclaration,
   normalizeOutputDeclaration,
+  qualifyName,
   valueMatchesOutputType,
 } from '@run-iq/spec';
 import type { JsonValue, OutputDeclaration } from '@run-iq/spec';
@@ -13,7 +15,8 @@ import type { Rule } from '../types/rule.js';
 import type { ModelRegistry } from '../registry/ModelRegistry.js';
 
 /** The output a rule feeds: its `output`, or `DEFAULT_OUTPUT` (`value`). */
-export const outputOf = (rule: Rule): string => rule.output ?? DEFAULT_OUTPUT;
+export const outputOf = (rule: Rule): string =>
+  qualifyName(rule.ruleSet ?? LOCAL_RULE_SET, rule.output ?? DEFAULT_OUTPUT);
 
 /**
  * The declaration of the output a rule feeds: its model's `output`, or

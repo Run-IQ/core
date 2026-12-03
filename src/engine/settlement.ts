@@ -134,11 +134,14 @@ interface SubstitutionClaim {
 function substitutionClaims(value: unknown, path: string): Array<[string, string]> {
   if (isPlainObject(value)) {
     const entries = Object.entries(value);
-    if (entries.length > 0) {
-      return entries.flatMap(([key, child]) => substitutionClaims(child, `${path}.${key}`));
-    }
+    const own = path === '' ? [] : [[path, 'object'] as [string, string]];
+    return own.concat(
+      entries.flatMap(([key, child]) =>
+        substitutionClaims(child, path === '' ? key : `${path}.${key}`),
+      ),
+    );
   }
-  return [[path, canonicalize(value)]];
+  return [[path, `value:${canonicalize(value)}`]];
 }
 
 interface SettlementIndex {
