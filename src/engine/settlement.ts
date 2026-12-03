@@ -254,8 +254,18 @@ function keysOf(rule: Rule, field: SelectorField): readonly string[] {
   }
 }
 
-const dimensionKey = (key: string, value: DimensionSpec): string =>
-  `${key}\u0000${canonicalize(value)}`;
+/** One key for every spelling of one value: order, repeats and written defaults do not count. */
+function dimensionKey(key: string, value: DimensionSpec): string {
+  const spec = typeof value === 'string' ? { anyOf: [value] } : value;
+  const set = (values: readonly string[] | undefined): string[] => [...new Set(values)].sort();
+  return canonicalize([
+    key,
+    spec.ref ?? '',
+    set(spec.anyOf),
+    set(spec.except),
+    spec.match ?? 'any',
+  ]);
+}
 
 function bucketForSelector(
   selector: RuleSelector,
@@ -354,6 +364,16 @@ function buildIndex(
   const effectOf = (rule: Rule): TruthNode =>
     (ruleNodes.get(rule) as RuleNodes).effect as TruthNode;
   const fireOf = (rule: Rule): TruthNode => (ruleNodes.get(rule) as RuleNodes).fire as TruthNode;
+  const conditionOf = (rule: Rule): TruthNode =>
+    // the loop check leaves plain rules out: their condition is then not known
+    ruleNodes.get(rule)?.condition ?? factory.constant(conditions.get(rule));
+
+  const andNode = (left: TruthNode, right: TruthNode): TruthNode => {
+    if (left === zero || right === zero) return zero;
+    const node = factory.create();
+    factory.configure(node, [left, right], () => truthAnd([left.value, right.value]));
+    return node;
+  };
 
   for (const rule of ordered) {
     const condition = factory.constant(conditions.get(rule));
@@ -404,6 +424,7 @@ function buildIndex(
 
   const linkSubstitutionRivals = (
     entries: readonly { carrier: Rule; classKey: string | Rule }[],
+    contested: TruthNode,
   ): void => {
     metrics.steps += 1;
     if (entries.length < 2) return;
@@ -445,15 +466,15 @@ function buildIndex(
     for (const entry of right) {
       const source = rivalSources.get(entry.classKey) ?? prefix;
       if (source !== zero) {
-        addToMap(conflictReads, entry.carrier, source);
+        addToMap(conflictReads, entry.carrier, andNode(source, contested));
         metrics.steps += 1;
       }
     }
-    linkSubstitutionRivals(left);
-    linkSubstitutionRivals(right);
+    linkSubstitutionRivals(left, contested);
+    linkSubstitutionRivals(right, contested);
   };
 
-  for (const claims of subClaims.values()) {
+  for (const [target, claims] of subClaims) {
     const byKey = new Map<string, SubstitutionClaim[]>();
     for (const claim of claims) addToMap(byKey, claim.key, claim);
     for (const claimsForKey of byKey.values()) {
@@ -480,7 +501,24 @@ function buildIndex(
             // a carrier with several values is a class of its own, never a label two rules may share
             classKey: values.size === 1 ? ([...values][0] as string) : carrier,
           }));
-        linkSubstitutionRivals(entries);
+        if (entries.length >= 2) {
+          const priority = entries[0]!.carrier.priority;
+          const targetCondition = conditionOf(target);
+          const higherInhibitors = (inhibitedBy.get(target) ?? []).filter(
+            (carrier) => carrier.priority > priority,
+          );
+          const contested = factory.create();
+          const dependencies = [targetCondition, ...higherInhibitors.map(effectOf)];
+          factory.configure(contested, dependencies, () =>
+            truthAnd([
+              targetCondition.value === 1 && failures.has(target)
+                ? undefined
+                : targetCondition.value,
+              truthNot(truthOr(higherInhibitors.map((carrier) => effectOf(carrier).value))),
+            ]),
+          );
+          linkSubstitutionRivals(entries, contested);
+        }
       }
     }
   }

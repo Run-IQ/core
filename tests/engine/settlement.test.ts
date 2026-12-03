@@ -1072,6 +1072,7 @@ describe('settlement', () => {
       a: ReferenceRule,
       b: ReferenceRule,
       rules: readonly ReferenceRule[],
+      cancelled: (id: string) => boolean,
     ): boolean =>
       a !== b &&
       a.prio === b.prio &&
@@ -1092,6 +1093,8 @@ describe('settlement', () => {
                     left.t.includes(id) &&
                     id !== a.id &&
                     id !== b.id &&
+                    // a dispute over a rule that is cancelled for certain is no dispute (F1)
+                    !cancelled(id) &&
                     rules.some((candidate) => candidate.id === id && candidate.exc.length === 0),
                 ),
             ),
@@ -1223,7 +1226,12 @@ describe('settlement', () => {
               actual.fire.get(actualRules.find((r) => r.id === candidate.id) as Rule) === 1,
           )) {
             if (other === rule || other.prio !== rule.prio) continue;
-            expect(rivalsForTest(rule, other, references)).toBe(false);
+            expect(
+              rivalsForTest(rule, other, references, (id) => {
+                const target = actualRules.find((candidate) => candidate.id === id) as Rule;
+                return actual.states.get(target)?.reason === 'INHIBITED';
+              }),
+            ).toBe(false);
           }
           for (const other of references) {
             if (other !== rule && selected(rule, 'inhibit', other)) {
@@ -1278,7 +1286,7 @@ describe('settlement', () => {
               `${rule.id} missing world state original=${JSON.stringify(references)} world=${JSON.stringify(world)} actual=${JSON.stringify(actual.states.get(actualRule))} expected=${JSON.stringify(expected.base.get(rule))}`,
             ).toBe('live');
           }
-          if (state.state === 'out' && state.reason !== 'RULE_CONFLICT')
+          if (state.state === 'out')
             expect(
               worldState?.s,
               JSON.stringify({ references, world, rule, state, worldState }),

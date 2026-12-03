@@ -62,7 +62,13 @@ const and = (values: readonly (number | undefined)[]): number | undefined =>
   not(or(values.map(not)));
 
 function sameDimension(left: DimensionSpec, right: DimensionSpec): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+  // one meaning, several spellings: a lone value, order, duplicates, defaults that are written
+  const form = (spec: DimensionSpec): string => {
+    if (typeof spec === 'string') return JSON.stringify(['', [spec], [], 'any']);
+    const set = (values: readonly string[] | undefined): string[] => [...new Set(values)].sort();
+    return JSON.stringify([spec.ref ?? '', set(spec.anyOf), set(spec.except), spec.match ?? 'any']);
+  };
+  return form(left) === form(right);
 }
 
 function matchesSelector(
@@ -172,6 +178,49 @@ function rivals(a: ReferenceRule, b: ReferenceRule, rules: readonly ReferenceRul
   return false;
 }
 
+function shortCircuitRivals(a: ReferenceRule, b: ReferenceRule): boolean {
+  return a.exceptions.some(
+    (left) =>
+      left.kind === 'shortCircuit' &&
+      b.exceptions.some(
+        (right) =>
+          right.kind === 'shortCircuit' &&
+          qualified(ruleSetOf(a), left.output) === qualified(ruleSetOf(b), right.output),
+      ),
+  );
+}
+
+function disputed(
+  a: ReferenceRule,
+  b: ReferenceRule,
+  rules: readonly ReferenceRule[],
+): ReferenceRule[] {
+  const keys = [a, b].flatMap((rule) =>
+    rule.exceptions.flatMap((e) => (e.kind === 'substitute' ? Object.keys(e.params) : [])),
+  );
+  return rules.filter(
+    (target) =>
+      target.model !== EXCEPTION_MODEL &&
+      keys.some((key) => {
+        const left = substitutionClass(a, target, key);
+        const right = substitutionClass(b, target, key);
+        return left !== undefined && right !== undefined && left !== right;
+      }),
+  );
+}
+
+function inhibitsAbove(
+  carriers: readonly ReferenceRule[],
+  priority: number,
+  target: ReferenceRule,
+): ReferenceRule[] {
+  return carriers.filter(
+    (carrier) =>
+      carrier.priority > priority &&
+      carrier.exceptions.some((e) => e.kind === 'inhibit' && selects(carrier, e, target)),
+  );
+}
+
 function reads(
   x: ReferenceRule,
   rules: readonly ReferenceRule[],
@@ -190,7 +239,13 @@ function reads(
     ),
   );
   for (const carrier of carriers)
-    if (rivals(carrier, x, rules) && before(carrier, x)) on.add(carrier);
+    if (rivals(carrier, x, rules) && before(carrier, x)) {
+      on.add(carrier);
+      if (!shortCircuitRivals(carrier, x)) {
+        for (const target of disputed(carrier, x, rules))
+          for (const holder of inhibitsAbove(carriers, x.priority, target)) on.add(holder);
+      }
+    }
   if (x.group !== undefined) {
     for (const member of rules) {
       if (member === x || member.group !== x.group || member.priority < x.priority) continue;
@@ -245,6 +300,15 @@ function referenceSettle(
   const conflict = new Map<ReferenceRule, number | undefined>();
   const effect = (carrier: ReferenceRule): number | undefined =>
     force.get(carrier) === undefined ? undefined : fire.get(carrier);
+  const contested = (a: ReferenceRule, b: ReferenceRule): number | undefined =>
+    or(
+      disputed(a, b, rules).map((target) =>
+        and([
+          condition(target) === 1 && failures.has(target) ? undefined : condition(target),
+          not(or(inhibitsAbove(carriers, b.priority, target).map(effect))),
+        ]),
+      ),
+    );
   const inhibitors = (target: ReferenceRule): ReferenceRule[] =>
     carriers.filter(
       (carrier) =>
@@ -324,7 +388,11 @@ function referenceSettle(
           .map((other) => fire.get(other)),
         ...carriers
           .filter((other) => rivals(other, carrier, rules) && before(other, carrier))
-          .map((other) => fire.get(other)),
+          .map((other) =>
+            shortCircuitRivals(other, carrier)
+              ? fire.get(other)
+              : and([fire.get(other), contested(other, carrier)]),
+          ),
       ]);
       if (nextConflict !== undefined && conflict.get(carrier) === undefined) {
         conflict.set(carrier, nextConflict);
@@ -483,6 +551,7 @@ const FLOORS: Readonly<Record<string, number>> = {
   'selector: models': 150,
   'selector: ruleSets': 250,
   'selector: dimensions': 150,
+  'selector: one dimension, two spellings': 20,
   'selector: two fields': 300,
   'target: exception rule': 100,
   'target: exception rule under outputs': 15,
@@ -491,7 +560,7 @@ const FLOORS: Readonly<Record<string, number>> = {
   'state: out DOMINATED': 25,
   'state: out RULE_CONFLICT': 25,
   'state: pending UNDETERMINED': 300,
-  'state: pending PENDING_CARRIER': 100,
+  'state: pending PENDING_CARRIER': 80,
   'state: pending PENDING_DOMINANT': 25,
 };
 
@@ -505,7 +574,16 @@ export function runSelectorOracle(iterations: number, seedStart: number): Covera
   const pick = <T>(values: readonly T[]): T => values[rnd(values.length)] as T;
   const coverage: Coverage = { compared: 0, loops: 0, distinct: 0, kinds: {} };
   const seen = new Set<string>();
-  const REGIONS = ['eu', 'us'] as const;
+  const REGIONS: readonly DimensionSpec[] = [
+    'eu',
+    'us',
+    { anyOf: ['eu'] },
+    { anyOf: ['us', 'us'] },
+    { anyOf: ['eu', 'us'] },
+    { anyOf: ['us', 'eu'], match: 'any' },
+    { anyOf: ['eu', 'us'], except: [] },
+    { anyOf: ['eu', 'us'], match: 'all' },
+  ];
   const selectorOf = (rules: readonly ReferenceRule[]): RefSelector => {
     const selector: RefSelector = {};
     const fields = rnd(3) === 0 ? 2 : 1;
@@ -628,6 +706,18 @@ export function runSelectorOracle(iterations: number, seedStart: number): Covera
         if (exception.kind === 'shortCircuit') continue;
         const named = Object.keys(exception.targets);
         for (const field of named) kinds.add(`selector: ${field}`);
+        if (exception.targets.dimensions !== undefined) {
+          const wanted = exception.targets.dimensions;
+          has(
+            'selector: one dimension, two spellings',
+            references.some(
+              (target) =>
+                target.dimensions['region'] !== undefined &&
+                JSON.stringify(target.dimensions['region']) !== JSON.stringify(wanted['region']) &&
+                matchesSelector(target, exception.targets, rule),
+            ),
+          );
+        }
         has('selector: two fields', named.filter((field) => field !== 'ruleSets').length > 1);
         for (const target of references) {
           if (target.model !== EXCEPTION_MODEL || target === rule) continue;

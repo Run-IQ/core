@@ -47,6 +47,21 @@ const rivals = (a: ReferenceRule, b: ReferenceRule, rules: ReferenceRule[]): boo
             ),
         ),
     ));
+const scRivals = (a: ReferenceRule, b: ReferenceRule): boolean =>
+  a.exc.some((e) => e.kind === 'sc' && b.exc.some((f) => f.kind === 'sc' && f.out === e.out));
+const disputed = (a: ReferenceRule, b: ReferenceRule, rules: ReferenceRule[]): ReferenceRule[] =>
+  rules.filter(
+    (t) =>
+      t !== a &&
+      t !== b &&
+      t.exc.length === 0 &&
+      a.exc.some(
+        (e) =>
+          e.kind === 'sub' &&
+          e.t.includes(t.id) &&
+          b.exc.some((f) => f.kind === 'sub' && f.v !== e.v && f.t.includes(t.id)),
+      ),
+  );
 const not = (v: number | undefined): number | undefined => (v === undefined ? undefined : 1 - v);
 const or = (vs: (number | undefined)[]): number | undefined =>
   vs.some((v) => v === 1) ? 1 : vs.some((v) => v === undefined) ? undefined : 0;
@@ -60,7 +75,13 @@ function reads(
   const on = new Set(
     carriers.filter((k) => before(k, x) && (sel(k, 'inhibit', x) || sel(x, 'inhibit', k))),
   );
-  for (const k of carriers) if (rivals(k, x, rules)) if (before(k, x)) on.add(k);
+  for (const k of carriers)
+    if (rivals(k, x, rules) && before(k, x)) {
+      on.add(k);
+      if (!scRivals(k, x))
+        for (const t of disputed(k, x, rules))
+          for (const h of carriers) if (h.prio > x.prio && sel(h, 'inhibit', t)) on.add(h);
+    }
   if (x.group)
     for (const m of rules)
       if (m !== x && m.group === x.group && m.prio >= x.prio) {
@@ -90,6 +111,21 @@ export function settle(all: ReferenceRule[], failures = new Set<ReferenceRule>()
   const rules = all.filter((r) => r.cond !== false).sort(cmp);
   const carriers = rules.filter((r) => r.exc.length);
   const c = (r: ReferenceRule): number | undefined => (r.cond === 'u' ? undefined : 1);
+  const contested = (o: ReferenceRule, x: ReferenceRule): number | undefined =>
+    or(
+      disputed(o, x, rules).map((t) =>
+        and([
+          c(t) === 1 && failures.has(t) ? undefined : c(t),
+          not(
+            or(
+              carriers
+                .filter((h) => h.prio > x.prio && sel(h, 'inhibit', t))
+                .map((h) => (force.get(h) === undefined ? undefined : fire.get(h))),
+            ),
+          ),
+        ]),
+      ),
+    );
   const fire = new Map<ReferenceRule, number | undefined>();
   const force = new Map<ReferenceRule, number | undefined>();
   const conf = new Map<ReferenceRule, number | undefined>();
@@ -128,7 +164,9 @@ export function settle(all: ReferenceRule[], failures = new Set<ReferenceRule>()
       }
       const k = or([
         ...carriers.filter((o) => before(o, x) && sel(x, 'inhibit', o)).map((o) => fire.get(o)),
-        ...carriers.filter((o) => rivals(o, x, rules) && before(o, x)).map((o) => fire.get(o)),
+        ...carriers
+          .filter((o) => rivals(o, x, rules) && before(o, x))
+          .map((o) => (scRivals(o, x) ? fire.get(o) : and([fire.get(o), contested(o, x)]))),
       ]);
       if (k !== undefined && conf.get(x) === undefined) {
         conf.set(x, k);
